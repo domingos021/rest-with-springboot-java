@@ -29,47 +29,47 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /*
- * ============================================================================
- * TESTE DE UNIDADE - PersonDTOV2 (v2)
- * ============================================================================
+- ============================================================================
+- TESTE DE UNIDADE - PersonDTOV2 (v2)
+- ============================================================================
  *
- * O QUE ESTÁ SENDO TESTADO
- * ------------------------
- * O DTO é o "contrato de dados" que sai pela API. Ele não tem regra de negócio,
- * mas TEM comportamento que precisa ser protegido:
+- O QUE ESTÁ SENDO TESTADO
+- ------------------------
+- O DTO é o "contrato de dados" que sai pela API. Ele não tem regra de negócio,
+- mas TEM comportamento que precisa ser protegido:
  *
- *   - Construtores e getters/setters guardam e devolvem os valores certos.
- *   - equals/hashCode comparam SOMENTE pelo ID.
- *   - toString NÃO vaza dados sensíveis (CPF, e-mail).
- *   - O JSON gerado respeita o contrato: nomes, ordem, formato de data,
- *     máscara de CPF e e-mail, campos nulos omitidos e perfil escondido.
- *   - Os serializadores de máscara tratam os casos de borda (nulo, curto,
- *     sem arroba).
- *
- *
- *      new PersonDTOV2(...)  ----->  ObjectMapper  ----->  JSON
- *            |                           |
- *            |                           +--> CpfMaskSerializer
- *            |                           +--> EmailMaskSerializer
- *            v
- *      getters / setters / equals / hashCode / toString
+-   - Construtores e getters/setters guardam e devolvem os valores certos.
+-   - equals/hashCode comparam SOMENTE pelo ID.
+-   - toString NÃO vaza dados sensíveis (CPF, e-mail).
+-   - O JSON gerado respeita o contrato: nomes, ordem, formato de data,
+-     máscara de CPF e e-mail, campos nulos omitidos e perfil escondido.
+-   - Os serializadores de máscara tratam os casos de borda (nulo, curto,
+-     sem arroba).
  *
  *
- * POR QUE JUNIT PURO (SEM SPRING)
- * -------------------------------
- * O DTO é uma classe Java simples. Não precisa de contexto do Spring, banco ou
- * servidor. Para testar o JSON usamos um ObjectMapper criado na mão, que é
- * rápido e deixa o teste independente da configuração da aplicação.
+-      new PersonDTOV2(...)  ----->  ObjectMapper  ----->  JSON
+-            |                           |
+-            |                           +--> CpfMaskSerializer
+-            |                           +--> EmailMaskSerializer
+-            v
+-      getters / setters / equals / hashCode / toString
  *
  *
- * PADRÃO DE ESCRITA
- * -----------------
- *   ARRANGE : prepara o objeto com os dados do teste.
- *   ACT     : executa o método (ou gera o JSON) que está sendo testado.
- *   ASSERT  : confere o resultado.
+- POR QUE JUNIT PURO (SEM SPRING)
+- -------------------------------
+- O DTO é uma classe Java simples. Não precisa de contexto do Spring, banco ou
+- servidor. Para testar o JSON usamos um ObjectMapper criado na mão, que é
+- rápido e deixa o teste independente da configuração da aplicação.
  *
- * Nomes: metodo_quandoCondicao_resultadoEsperado
- * ============================================================================
+ *
+- PADRÃO DE ESCRITA
+- -----------------
+-   ARRANGE : prepara o objeto com os dados do teste.
+-   ACT     : executa o método (ou gera o JSON) que está sendo testado.
+-   ASSERT  : confere o resultado.
+ *
+- Nomes: metodo_quandoCondicao_resultadoEsperado
+- ============================================================================
  */
 class PersonDTOV2Test {
 
@@ -85,21 +85,21 @@ class PersonDTOV2Test {
     private static final String GENDER = "Male";
 
     /*
-     * Não sabemos (e não precisamos saber) quais perfis existem no enum.
-     * Pegamos o primeiro valor disponível: o teste continua válido mesmo que
-     * os perfis sejam renomeados.
+- Não sabemos (e não precisamos saber) quais perfis existem no enum.
+- Pegamos o primeiro valor disponível: o teste continua válido mesmo que
+- os perfis sejam renomeados.
      */
     private static final PersonRole ROLE = PersonRole.values()[0];
 
     /*
-     * Mixin: diz ao Jackson para ignorar o getLinks() do RepresentationModel
-     * SOMENTE neste teste. O DTO e a produção não são alterados.
+- Mixin: diz ao Jackson para ignorar o getLinks() do RepresentationModel
+- SOMENTE neste teste. O DTO e a produção não são alterados.
      *
-     * Por que isso é necessário: o PersonDTOV2 herda de RepresentationModel
-     * (suporte a HATEOAS), e essa classe faz o Jackson gerar a propriedade
-     * "links" no JSON. Como aqui o ObjectMapper é simples (sem o formato HAL
-     * do Spring), esse campo extra estragaria os testes que conferem o JSON
-     * exato (ordem dos campos, quantidade de campos, objeto vazio "{}").
+- Por que isso é necessário: o PersonDTOV2 herda de RepresentationModel
+- (suporte a HATEOAS), e essa classe faz o Jackson gerar a propriedade
+- "links" no JSON. Como aqui o ObjectMapper é simples (sem o formato HAL
+- do Spring), esse campo extra estragaria os testes que conferem o JSON
+- exato (ordem dos campos, quantidade de campos, objeto vazio "{}").
      */
     abstract static class IgnoreLinksMixin {
         @JsonIgnore
@@ -107,8 +107,8 @@ class PersonDTOV2Test {
     }
 
     /*
-     * ObjectMapper criado na mão. O JavaTimeModule ensina o Jackson a
-     * trabalhar com LocalDate (no Spring Boot isso já vem registrado).
+- ObjectMapper criado na mão. O JavaTimeModule ensina o Jackson a
+- trabalhar com LocalDate (no Spring Boot isso já vem registrado).
      */
     private ObjectMapper objectMapper;
 
@@ -117,9 +117,9 @@ class PersonDTOV2Test {
     @BeforeEach
     void setUp() {
         /*
-         * Cria um ObjectMapper manualmente (fora do Spring).
-         * O JavaTimeModule adiciona suporte para classes de data do Java 8+,
-         * como LocalDate, permitindo a conversão correta para JSON.
+- Cria um ObjectMapper manualmente (fora do Spring).
+- O JavaTimeModule adiciona suporte para classes de data do Java 8+,
+- como LocalDate, permitindo a conversão correta para JSON.
          */
         objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
 
@@ -400,13 +400,12 @@ class PersonDTOV2Test {
     }
 
     @Test
-    @DisplayName("equals: dois objetos sem ID (ambos null) são considerados iguais")
-    void equals_whenBothIdsAreNull_returnsTrue() {
+    @DisplayName("equals: dois objetos sem ID (ambos null) não são considerados iguais")
+    void equals_whenBothIdsAreNull_returnsFalse() {
 
         // ASSERT
-        // Comportamento de Objects.equals(null, null). Fica documentado aqui
-        // para que uma mudança futura nessa regra seja percebida pelo teste.
-        assertEquals(new PersonDTOV2(), new PersonDTOV2());
+        // Dois cadastros novos sem ID não representam a mesma entidade.
+        assertNotEquals(new PersonDTOV2(), new PersonDTOV2());
     }
 
     @Test
@@ -656,14 +655,14 @@ class PersonDTOV2Test {
     }
 
     @Test
-    @DisplayName("CpfMaskSerializer: com menos de 11 caracteres, devolve o valor original")
-    void cpfMask_whenValueIsShorterThanEleven_returnsOriginalValue() throws IOException {
+    @DisplayName("CpfMaskSerializer: com menos de 11 dígitos, aplica a máscara total")
+    void cpfMask_whenValueIsShorterThanEleven_returnsTotalMask() throws IOException {
 
         // ACT
         String result = serializeWith(new PersonDTOV2.CpfMaskSerializer(), "12345");
 
         // ASSERT
-        assertEquals(quoted("12345"), result);
+        assertEquals(quoted("***.***.***-**"), result);
     }
 
     @Test
@@ -708,14 +707,14 @@ class PersonDTOV2Test {
     }
 
     @Test
-    @DisplayName("EmailMaskSerializer: sem '@', devolve o valor original")
-    void emailMask_whenValueHasNoAtSign_returnsOriginalValue() throws IOException {
+    @DisplayName("EmailMaskSerializer: sem '@', aplica a máscara total")
+    void emailMask_whenValueHasNoAtSign_returnsTotalMask() throws IOException {
 
         // ACT
         String result = serializeWith(new PersonDTOV2.EmailMaskSerializer(), "emailinvalido");
 
         // ASSERT
-        assertEquals(quoted("emailinvalido"), result);
+        assertEquals(quoted("***"), result);
     }
 
     @Test
@@ -747,9 +746,9 @@ class PersonDTOV2Test {
     }
 
     /*
-     * Executa um serializador sozinho, sem passar pelo DTO, e devolve o texto
-     * que ele escreveu. Permite testar os casos de borda (null, valor curto)
-     * que o @JsonInclude NON_NULL esconderia no teste pelo DTO.
+- Executa um serializador sozinho, sem passar pelo DTO, e devolve o texto
+- que ele escreveu. Permite testar os casos de borda (null, valor curto)
+- que o @JsonInclude NON_NULL esconderia no teste pelo DTO.
      */
     private String serializeWith(JsonSerializer<String> serializer, String value) throws IOException {
         StringWriter writer = new StringWriter();
@@ -766,22 +765,22 @@ class PersonDTOV2Test {
 }
 
 /*
- * ============================================================================
- * FORA DO ESCOPO DESTE ARQUIVO (E COMO COBRIR)
- * ============================================================================
+- ============================================================================
+- FORA DO ESCOPO DESTE ARQUIVO (E COMO COBRIR)
+- ============================================================================
  *
- * 1) FORMATO HAL DOS LINKS (_links.self.href)
- *    Aqui o ObjectMapper é simples, então o JSON dos links não é o do Spring
- *    HATEOAS. O formato final dos links é testado no PersonControllerV2Test
- *    (@WebMvcTest + MockMvc).
+- 1) FORMATO HAL DOS LINKS (_links.self.href)
+-    Aqui o ObjectMapper é simples, então o JSON dos links não é o do Spring
+-    HATEOAS. O formato final dos links é testado no PersonControllerV2Test
+-    (@WebMvcTest + MockMvc).
  *
- * 2) CONVERSÃO ENTIDADE <-> DTO
- *    É responsabilidade do Mapper e já tem teste próprio.
+- 2) CONVERSÃO ENTIDADE <-> DTO
+-    É responsabilidade do Mapper e já tem teste próprio.
  *
- * Divisão de responsabilidades nos testes:
+- Divisão de responsabilidades nos testes:
  *
- *   DTO        -> dados, equals, máscara   -> JUnit puro (este arquivo)
- *   Controller -> contrato HTTP e links    -> @WebMvcTest + MockMvc
- *   Service    -> regras de negócio        -> JUnit + Mockito
- * ============================================================================
+-   DTO        -> dados, equals, máscara   -> JUnit puro (este arquivo)
+-   Controller -> contrato HTTP e links    -> @WebMvcTest + MockMvc
+-   Service    -> regras de negócio        -> JUnit + Mockito
+- ============================================================================
  */

@@ -9,16 +9,16 @@ import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonUpdateDTO
 import com.dinisjovete.restwithspringbootjava.services.person.v2.PersonServiceV2;
 import jakarta.validation.Valid;
 import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.web.PagedResourcesAssembler;
-import org.springframework.hateoas.PagedModel;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PagedResourcesAssembler;
 import org.springframework.data.web.PageableDefault;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
+import org.springframework.hateoas.PagedModel;
+import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 
 /*
@@ -160,7 +160,6 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
                      *
                      *          Accept: application/yaml
                      *
-                     *
                      * Nesse momento o fluxo acontece:
                      *
                      *      Cliente solicita YAML
@@ -187,7 +186,6 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
                      *      Accept: application/json
                      *
                      *      -> MappingJackson2HttpMessageConverter
-                     *
                      *
                      *      Accept: application/xml
                      *
@@ -231,7 +229,6 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
         // O DTO volta enriquecido com os links HATEOAS (ex.: link "self").
         return assemblerV2.addLinks(person);
     }
-
 
     /*
      * ============================================================================
@@ -283,14 +280,13 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
             @ParameterObject
             // Valores padrão quando a URL não informa size ou sort.
             @PageableDefault(
-                    page = 1,
+                    page = 0, // a primeira página é 0 (com page = 1 o padrão pulava a primeira página)
                     size = 10,
                     sort = "firstName",
                     direction = Sort.Direction.ASC
             )
             Pageable pageable
     ) {
-
         // 1º Passo: Pede ao Service apenas a página solicitada (e não a tabela inteira).
         // Motivo: o corte acontece na query (LIMIT/OFFSET) e o retorno é um Page de DTOs,
         // que já traz os itens e os dados da paginação (total de páginas, total de registros...).
@@ -306,7 +302,6 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
         return ResponseEntity.ok(model);
     }
 
-
     /*
      * ============================================================================
      * POST /person/v2  ->  CRIAR UMA NOVA PESSOA
@@ -320,6 +315,9 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
      *      201 Created     pessoa criada (corpo: PersonDTOV2 com links)
      *      400 Bad Request corpo malformado ou que viola as regras de validação
      *      415 Unsupported Media Type  Content-Type fora de JSON/XML/YAML
+     *
+     * O avatar é opcional e enviado posteriormente pelo endpoint
+     * PUT /person/v2/{id}/avatar. O contrato JSON, XML e YAML deste POST permanece igual.
      *
      * ----------------------------------------------------------------------------
      * EXEMPLO DE JSON PARA O POSTMAN (POST http://localhost:8080/person/v2)
@@ -378,13 +376,14 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
                      */
             }
     )
-    public ResponseEntity<PersonDTOV2> create(@Valid @RequestBody PersonInsertDTOV2 personDTO) {
+    public ResponseEntity<PersonDTOV2> create(
+            @Valid @RequestBody PersonInsertDTOV2 personDTO
+    ) {
         PersonDTOV2 createdPerson = service.create(personDTO);
         return ResponseEntity
                 .status(HttpStatus.CREATED)
                 .body(assemblerV2.addLinks(createdPerson)); // devolve o DTO criado, já com links HATEOAS
     }
-
 
     /*
      * ============================================================================
@@ -453,7 +452,6 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
         );
     }
 
-
     /*
      * ============================================================================
      * DELETE /person/v2/{id}  ->  REMOVER UMA PESSOA
@@ -476,42 +474,38 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
      */
     // @Override: implementa delete(Long) de PersonControllerDocsV2.
     @Override
-    @DeleteMapping(
-            value = "/{id}"
-    )
-    public ResponseEntity<?> delete(
-            @PathVariable("id") Long id
-    ) {
+    @DeleteMapping(value = "/{id}")
+    public ResponseEntity<?> delete(@PathVariable("id") Long id) {
         service.delete(id);
         return ResponseEntity.noContent().build(); // 204, sem conteúdo no corpo
     }
 
     /*
-       ============================================================================
-       - PATCH /person/v2/{id}  ->  ATUALIZAÇÃO PARCIAL DE UMA PESSOA
-       ============================================================================
-        *
-        *      PATCH http://localhost:8080/person/v2/1
-        *
-        * O ID vem pela URL (@PathVariable) e apenas os campos que precisam ser
-        * alterados vêm no corpo da requisição (@RequestBody). Campos omitidos
-        * permanecem inalterados no banco de dados.
-        *
-        * Respostas:
-        *      200 OK          pessoa atualizada parcialmente (corpo: PersonDTOV2 com links)
-        *      400 Bad Request corpo malformado ou ID que não é número
-        *      404 Not Found   ID inexistente
-        *      415 Unsupported Media Type  Content-Type fora de JSON/XML/YAML
-        *
-        * ----------------------------------------------------------------------------
-        * EXEMPLO DE JSON PARA O PATCH (Atualizar apenas o primeiro nome e o telefone)
-        * ----------------------------------------------------------------------------
-        *      {
-        *        "firstName": "Ayrton",
-        *        "phone": "+55 11 98888-8888"
-        *      }
-       ============================================================================
-        */
+     * ============================================================================
+     * PATCH /person/v2/{id}  ->  ATUALIZAÇÃO PARCIAL DE UMA PESSOA
+     * ============================================================================
+     *
+     *      PATCH http://localhost:8080/person/v2/1
+     *
+     * O ID vem pela URL (@PathVariable) e apenas os campos que precisam ser
+     * alterados vêm no corpo da requisição (@RequestBody). Campos omitidos
+     * permanecem inalterados no banco de dados.
+     *
+     * Respostas:
+     *      200 OK          pessoa atualizada parcialmente (corpo: PersonDTOV2 com links)
+     *      400 Bad Request corpo malformado ou ID que não é número
+     *      404 Not Found   ID inexistente
+     *      415 Unsupported Media Type  Content-Type fora de JSON/XML/YAML
+     *
+     * ----------------------------------------------------------------------------
+     * EXEMPLO DE JSON PARA O PATCH (atualizar apenas o primeiro nome e o telefone)
+     * ----------------------------------------------------------------------------
+     *      {
+     *        "firstName": "Ayrton",
+     *        "phone": "+55 11 98888-8888"
+     *      }
+     * ============================================================================
+     */
     // @Override: implementa o método patch correspondente na interface de documentação (PersonControllerDocsV2).
     @Override
     @PatchMapping(
@@ -544,13 +538,168 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
         );
     }
 
+    /*
+     * ============================================================================
+     * PUT /person/v2/{id}/avatar -> ENVIAR OU SUBSTITUIR O AVATAR
+     * ============================================================================
+     *
+     * Recebe uma imagem em multipart/form-data. O endpoint cria o avatar se a
+     * pessoa ainda não tiver um e substitui o arquivo associado quando já existir.
+     *
+     * O Controller delega a operação ao PersonServiceV2 e adiciona os links
+     * HATEOAS ao DTO retornado.
+     *
+     * CABEÇALHOS:
+     *
+     * Content-Type: multipart/form-data
+     *      Indica que a requisição envia um arquivo junto com os dados do formulário.
+     *      No Postman, ao selecionar Body > form-data e definir o campo `file`
+     *      como tipo File, o Postman configura esse cabeçalho automaticamente.
+     *
+     * Accept:
+     *      Define o formato esperado para a resposta, que contém um PersonDTOV2.
+     *
+     *      Accept: application/json
+     *      Accept: application/xml
+     *      Accept: application/yaml
+     *
+     * Exemplo no Postman:
+     *      Método: PUT
+     *      URL: http://localhost:8080/person/v2/1/avatar
+     *      Body > form-data
+     *      Key: file
+     *      Type: File
+     *      Value: selecione a imagem
+     *      Headers > Accept: application/json
+     *
+     * Respostas:
+     *      200 OK                   avatar enviado ou substituído; retorna PersonDTOV2
+     *      400 Bad Request          arquivo inválido ou acima do limite permitido
+     *      404 Not Found            pessoa inexistente
+     *      406 Not Acceptable       Accept incompatível com os formatos produzidos
+     *      415 Unsupported Media Type Content-Type diferente de multipart/form-data
+     * ============================================================================
+     */
+    @Override
+    @PutMapping(
+            value = "/{id}/avatar",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
+            produces = {
+                    MediaType.APPLICATION_JSON_VALUE,
+                    MediaType.APPLICATION_XML_VALUE,
+                    CustomMediaType.APPLICATION_YAML_VALUE
+            }
+    )
+    public PersonDTOV2 uploadAvatar(
+            @PathVariable("id") Long id,
+            @RequestParam("file") MultipartFile file
+    ) {
+        PersonDTOV2 updatedPerson = service.uploadAvatar(id, file);
+        return assemblerV2.addLinks(updatedPerson);
+    }
+
+    /*
+     * ============================================================================
+     * GET /person/v2/{id}/avatar -> OBTER O AVATAR
+     * ============================================================================
+     *
+     * Retorna o conteúdo binário da imagem associada à pessoa, com disposição
+     * inline para permitir que navegadores compatíveis exibam a imagem.
+     *
+     * CABEÇALHO Accept:
+     *      Deve indicar um formato de imagem aceito pelo endpoint.
+     *
+     *      Accept: image/jpeg  para avatar JPEG
+     *      Accept: image/png   para avatar PNG
+     *
+     * Se o cliente enviar um Accept incompatível, o Spring pode responder com
+     * 406 Not Acceptable.
+     *
+     * CACHE:
+     *      A resposta traz um ETag baseado no nome do arquivo (UUID). Como o nome
+     *      muda a cada novo upload, o ETag muda quando o avatar é substituído.
+     *      Com Cache-Control: no-cache, o cliente revalida a imagem. Se já tiver
+     *      a versão atual, pode receber 304 Not Modified, sem o corpo da imagem.
+     *
+     * Exemplo no Postman:
+     *      Método: GET
+     *      URL: http://localhost:8080/person/v2/1/avatar
+     *      Headers > Accept: image/jpeg
+     *
+     *      Para uma imagem PNG, use Accept: image/png.
+     *
+     * Respostas:
+     *      200 OK              imagem retornada
+     *      304 Not Modified    cliente já possui a versão atual (If-None-Match)
+     *      404 Not Found       pessoa ou avatar inexistente
+     *      406 Not Acceptable  Accept incompatível com os formatos produzidos
+     * ============================================================================
+     */
+    @Override
+    @GetMapping(
+            value = "/{id}/avatar",
+            produces = {
+                    MediaType.IMAGE_JPEG_VALUE,
+                    MediaType.IMAGE_PNG_VALUE
+            }
+    )
+    public ResponseEntity<Resource> getAvatar(
+            @PathVariable("id") Long id
+    ) {
+        Resource resource = service.getAvatar(id);
+
+        MediaType contentType = MediaTypeFactory.getMediaType(resource)
+                .orElse(MediaType.APPLICATION_OCTET_STREAM);
+
+        return ResponseEntity.ok()
+                .contentType(contentType)
+                .eTag("\"" + resource.getFilename() + "\"")
+                .cacheControl(CacheControl.noCache())
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.inline()
+                                .filename(resource.getFilename())
+                                .build()
+                                .toString()
+                )
+                .header("X-Content-Type-Options", "nosniff")
+                .body(resource);
+    }
+
+    /*
+     * ============================================================================
+     * DELETE /person/v2/{id}/avatar -> REMOVER O AVATAR
+     * ============================================================================
+     *
+     *      DELETE http://localhost:8080/person/v2/1/avatar
+     *
+     * Remove o avatar da pessoa. A referência ao arquivo é removida do banco, e
+     * o arquivo é excluído do disco após o commit, conforme a lógica do
+     * PersonServiceV2.
+     *
+     * Se a pessoa não tiver avatar, nenhuma alteração é feita e a resposta também
+     * é 204 No Content.
+     *
+     * Respostas:
+     *      204 No Content  avatar removido ou inexistente
+     *      400 Bad Request ID inválido, por exemplo, não numérico
+     *      404 Not Found   pessoa inexistente
+     * ============================================================================
+     */
+// @Override: implementa deleteAvatar(Long) de PersonControllerDocsV2.
+    @Override
+    @DeleteMapping(value = "/{id}/avatar")
+    public ResponseEntity<Void> deleteAvatar(@PathVariable("id") Long id) {
+        service.deleteAvatar(id);
+        return ResponseEntity.noContent().build(); // 204, sem conteúdo no corpo
+    }
 }
 
-//Swagger UI: http://localhost:8080/swagger-ui/index.html
-//YAML da documentação: http://localhost:8080/v3/api-docs.yaml
+// Swagger UI: http://localhost:8080/swagger-ui/index.html
+// YAML da documentação: http://localhost:8080/v3/api-docs.yaml
 
 /*
-MOdelo de criação
+Modelo de criação
 {
   "firstName": "Domingos",
   "lastName": "Jovete",
@@ -563,13 +712,13 @@ MOdelo de criação
   "gender": "Male",
   "role": "CLIENT"
 }
- */
+*/
 
 /*
  * Exemplo de requisição paginada:
  *
  * GET /person/v2?page=0&size=12&sort=firstName,asc
- *  http://localhost:8080/person/v2?page=0&size=10&sort=lastName,asc
+ * GET /person/v2?page=0&size=10&sort=lastName,asc
  *
  * Query params:
  * - page: número da página, começando em 0 (a primeira página é 0).

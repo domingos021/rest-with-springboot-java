@@ -2,6 +2,11 @@ package com.dinisjovete.restwithspringbootjava.exception.handler;
 
 import com.dinisjovete.restwithspringbootjava.exception.ExceptionResponse;
 import com.dinisjovete.restwithspringbootjava.exception.project_exception.ResourceNotFoundException;
+import com.dinisjovete.restwithspringbootjava.exception.upload.FileStorageException;
+import com.dinisjovete.restwithspringbootjava.exception.upload.InvalidFileException;
+import com.dinisjovete.restwithspringbootjava.exception.upload.StoredFileNotFoundException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.mapping.PropertyReferenceException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -20,10 +25,21 @@ import java.util.Date;
  * dos controllers e retorna respostas HTTP padronizadas.
  *
  * O Spring identifica o método adequado por meio de {@code @ExceptionHandler}.
+ *
+ * Importante: como existe um handler genérico para {@link Exception}, toda exceção nova
+ * precisa de um handler próprio aqui. O {@code @ResponseStatus} da classe da exceção não
+ * é consultado quando um handler do advice já captura a exceção.
  */
 @RestControllerAdvice
 public class CustomEntityResponseHandler_RealProject
         extends ResponseEntityExceptionHandler {
+
+    private static final Logger logger =
+            LoggerFactory.getLogger(CustomEntityResponseHandler_RealProject.class);
+
+    // ---------------------------------------------------------------------
+    // Recursos não encontrados (404)
+    // ---------------------------------------------------------------------
 
     /**
      * Trata exceções lançadas quando um recurso solicitado não é encontrado.
@@ -35,13 +51,25 @@ public class CustomEntityResponseHandler_RealProject
             ResourceNotFoundException exception,
             WebRequest request) {
 
-        ExceptionResponse response = new ExceptionResponse(
-                new Date(),
-                exception.getMessage(),
-                request.getDescription(false));
-
-        return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
+        return buildResponse(exception, request, HttpStatus.NOT_FOUND);
     }
+
+    /**
+     * Trata o pedido de download de um arquivo que não existe no servidor.
+     *
+     * @return resposta HTTP 404 (NOT_FOUND)
+     */
+    @ExceptionHandler(StoredFileNotFoundException.class)
+    public final ResponseEntity<ExceptionResponse> handleStoredFileNotFoundException(
+            StoredFileNotFoundException exception,
+            WebRequest request) {
+
+        return buildResponse(exception, request, HttpStatus.NOT_FOUND);
+    }
+
+    // ---------------------------------------------------------------------
+    // Requisições inválidas (400)
+    // ---------------------------------------------------------------------
 
     /**
      * Trata erros de validação causados por argumentos inválidos, como falhas
@@ -91,7 +119,42 @@ public class CustomEntityResponseHandler_RealProject
     }
 
     /**
+     * Trata arquivos enviados pelo cliente que são inválidos: vazios, com extensão
+     * não permitida, com conteúdo diferente da extensão ou com caminho suspeito.
+     *
+     * @return resposta HTTP 400 (BAD_REQUEST)
+     */
+    @ExceptionHandler(InvalidFileException.class)
+    public final ResponseEntity<ExceptionResponse> handleInvalidFileException(
+            InvalidFileException exception,
+            WebRequest request) {
+
+        return buildResponse(exception, request, HttpStatus.BAD_REQUEST);
+    }
+
+    // ---------------------------------------------------------------------
+    // Falhas do servidor (500)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Trata falhas inesperadas ao salvar ou recuperar arquivos.
+     *
+     * @return resposta HTTP 500 (INTERNAL_SERVER_ERROR)
+     */
+    @ExceptionHandler(FileStorageException.class)
+    public final ResponseEntity<ExceptionResponse> handleFileStorageException(
+            FileStorageException exception,
+            WebRequest request) {
+
+        // Registra a causa técnica (ex.: IOException) no log; o cliente recebe só a mensagem.
+        logger.error("Falha ao armazenar ou recuperar arquivo", exception);
+
+        return buildResponse(exception, request, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    /**
      * Trata exceções sem um tratamento específico nesta classe.
+     * Deve ser o último handler da classe, como rede de segurança.
      *
      * @return resposta HTTP 500 (INTERNAL_SERVER_ERROR)
      */
@@ -100,13 +163,27 @@ public class CustomEntityResponseHandler_RealProject
             Exception exception,
             WebRequest request) {
 
+        // Sem este log, erros inesperados seriam devolvidos ao cliente sem deixar rastro no servidor.
+        logger.error("Erro inesperado ao processar a requisição", exception);
+
+        return buildResponse(exception, request, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    // ---------------------------------------------------------------------
+    // Método auxiliar
+    // ---------------------------------------------------------------------
+
+    /** Monta a resposta padronizada (data, mensagem e detalhes da requisição) com o status informado. */
+    private ResponseEntity<ExceptionResponse> buildResponse(
+            Exception exception,
+            WebRequest request,
+            HttpStatus status) {
+
         ExceptionResponse response = new ExceptionResponse(
                 new Date(),
                 exception.getMessage(),
                 request.getDescription(false));
 
-        return new ResponseEntity<>(
-                response,
-                HttpStatus.INTERNAL_SERVER_ERROR);
+        return new ResponseEntity<>(response, status);
     }
 }

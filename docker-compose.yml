@@ -55,13 +55,25 @@ services:
     ports:
       - "8080:8080"
 
-    # Variáveis que o application.properties lê (DB_URL, DB_USER, DB_PASSWORD).
+    # Variáveis que o application.properties lê (DB_URL, DB_USER, DB_PASSWORD, UPLOAD_DIR).
     # Note o "db" no lugar de "localhost": dentro do Compose, o nome
     # do serviço funciona como o endereço do banco na rede interna.
     environment:
       DB_URL: jdbc:postgresql://db:5432/rest_with_springboot_java
       DB_USER: postgres
       DB_PASSWORD: ${DB_PASSWORD}
+
+      # Pasta (DENTRO do container) onde o FileStorageService grava os arquivos enviados,
+      # como os avatares. Lida por file.upload-dir=${UPLOAD_DIR:./uploads}.
+      # É o mesmo caminho montado no volume abaixo.
+      UPLOAD_DIR: /app/uploads
+
+    # Volume dos arquivos enviados (avatares etc.).
+    # Sem ele, os arquivos ficam na camada do container e SOMEM quando o container
+    # é recriado (docker compose up --build), enquanto o banco continua apontando
+    # para eles: cada avatar já enviado passaria a dar "Arquivo não encontrado".
+    volumes:
+      - uploads_data:/app/uploads
 
     # Só inicia a aplicação depois que o banco estiver SAUDÁVEL
     # (healthcheck passou). Evita o erro de conexão na subida.
@@ -71,10 +83,17 @@ services:
 
 # ==========================================================
 # VOLUMES
-# Declara o volume postgres_data já existente.
-# O Docker preserva os dados mesmo quando o container é removido.
-# Se ainda não existir: docker volume create postgres_data
+# postgres_data: volume já existente (criado antes, por isso "external").
+#   O Docker preserva os dados mesmo quando o container é removido.
+#   Se ainda não existir: docker volume create postgres_data
+#
+# uploads_data: volume novo dos arquivos enviados. Sem "external":
+#   o próprio Compose o cria na primeira subida.
+#
+# ATENÇÃO: "docker compose down -v" APAGA os volumes que o Compose criou,
+# incluindo uploads_data (e todos os avatares). Use só "docker compose down".
 # ==========================================================
 volumes:
   postgres_data:
     external: true
+  uploads_data:

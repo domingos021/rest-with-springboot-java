@@ -34,6 +34,11 @@ public class PersonHateoasAssemblerV2 {
      */
     public PersonDTOV2 addLinks(PersonDTOV2 person) {
 
+        // Evita erro caso algum DTO sem ID chegue ao assembler.
+        if (person == null || person.getId() == null) {
+            return person;
+        }
+
         Long id = person.getId();
 
         /*
@@ -68,8 +73,8 @@ public class PersonHateoasAssemblerV2 {
          * Exemplo:
          *     PUT /person/v2/1
          *
-         * O `null` representa o corpo da requisição usado para montar a chamada.
-         * O método `update()` não é executado; o Spring HATEOAS usa a chamada
+         * O null representa o corpo da requisição usado para montar a chamada.
+         * O método update() não é executado; o Spring HATEOAS usa a chamada
          * para descobrir e construir a URL do link.
          * ============================================================================
          */
@@ -91,8 +96,8 @@ public class PersonHateoasAssemblerV2 {
          * Exemplo:
          *     PATCH /person/v2/1
          *
-         * O `null` representa o corpo da requisição usado para montar a chamada.
-         * O método `patch()` não é executado; o Spring HATEOAS usa a chamada
+         * O null representa o corpo da requisição usado para montar a chamada.
+         * O método patch() não é executado; o Spring HATEOAS usa a chamada
          * para descobrir e construir a URL do link.
          * ============================================================================
          */
@@ -125,11 +130,63 @@ public class PersonHateoasAssemblerV2 {
 
         /*
          * ============================================================================
+         * AVATAR / REPLACE-AVATAR / DELETE-AVATAR / UPLOAD-AVATAR
+         * ============================================================================
+         *
+         * Quando avatarAvailable é true:
+         *   - avatar         -> GET    /person/v2/{id}/avatar
+         *   - replace-avatar -> PUT    /person/v2/{id}/avatar (substitui o atual)
+         *   - delete-avatar  -> DELETE /person/v2/{id}/avatar (remove o atual)
+         *
+         * Quando avatarAvailable é false:
+         *   - upload-avatar  -> PUT    /person/v2/{id}/avatar (envia o primeiro)
+         *
+         * Os métodos do controller não são executados durante a montagem dos
+         * links; o Spring HATEOAS inspeciona a assinatura para extrair o
+         * mapeamento da rota.
+         * ============================================================================
+         */
+        if (person.isAvatarAvailable()) {
+            person.add(
+                    linkTo(
+                            methodOn(PersonControllerV2.class)
+                                    .getAvatar(id)
+                    )
+                            .withRel("avatar(Get)")
+            );
+
+            person.add(
+                    linkTo(
+                            methodOn(PersonControllerV2.class)
+                                    .deleteAvatar(id)
+                    )
+                            .withRel("delete-avatar")
+            );
+
+            person.add(
+                    linkTo(
+                            methodOn(PersonControllerV2.class)
+                                    .uploadAvatar(id, null)
+                    )
+                            .withRel("replace-avatar(put)")
+            );
+        } else {
+            person.add(
+                    linkTo(
+                            methodOn(PersonControllerV2.class)
+                                    .uploadAvatar(id, null)
+                    )
+                            .withRel("upload-avatar")
+            );
+        }
+
+        /*
+         * ============================================================================
          * RETORNO
          * ============================================================================
          *
-         * Retorna o próprio DTO, agora enriquecido com os links:
-         *     self, update, patch e delete.
+         * Retorna o próprio DTO enriquecido com os links adequados ao estado
+         * atual do recurso.
          * ============================================================================
          */
         return person;

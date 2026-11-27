@@ -14,6 +14,18 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.hateoas.PagedModel;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import io.swagger.v3.oas.annotations.Parameter;
+import org.springframework.core.io.Resource;
+import org.springframework.web.multipart.MultipartFile;
+
+/*
+ * As anotações de mapeamento e vinculação do Spring MVC
+ * (@GetMapping, @RequestParam, @PathVariable, @RequestBody)
+ * ficam no Controller.
+ *
+ * As anotações OpenAPI, como @Parameter, podem ficar nesta interface
+ * para documentar os parâmetros da operação.
+ */
 
 /*
  * ============================================================================
@@ -296,5 +308,106 @@ public interface PersonControllerDocsV2 {
             }
     )
     ResponseEntity<?> delete(Long id);
+
+    // PUT /person/v2/{id}/avatar
+    @Operation(
+            summary = "Upload or replace a Person avatar",
+            description = "Uploads or replaces the image associated with an existing person",
+            responses = {
+                    @ApiResponse(
+                            responseCode = "200",
+                            description = "Avatar successfully uploaded or replaced",
+                            content = {
+                                    @Content(
+                                            mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                            schema = @Schema(implementation = PersonDTOV2.class)
+                                    ),
+                                    @Content(
+                                            mediaType = MediaType.APPLICATION_XML_VALUE,
+                                            schema = @Schema(implementation = PersonDTOV2.class)
+                                    ),
+                                    @Content(
+                                            mediaType = CustomMediaType.APPLICATION_YAML_VALUE,
+                                            schema = @Schema(implementation = PersonDTOV2.class)
+                                    )
+                            }
+                    ),
+                    @ApiResponse(
+                            responseCode = "400",
+                            description = "Invalid image or image exceeds the allowed size"
+                    ),
+                    @ApiResponse(
+                            responseCode = "404",
+                            description = "Person not found"
+                    ),
+                    @ApiResponse(
+                            responseCode = "415",
+                            description = "Unsupported request Content-Type"
+                    )
+            }
+    )
+    PersonDTOV2 uploadAvatar(
+            Long id,
+            @Parameter(
+                    description = "Image file to use as the person's avatar",
+                    required = true,
+                    schema = @Schema(type = "string", format = "binary")
+            )
+            MultipartFile file
+    );
+
+    // GET /person/v2/{id}/avatar
+    @Operation(
+            summary = "Get a Person avatar",
+            description = "Returns the avatar image associated with an existing person",
+            responses = {
+                    @ApiResponse(
+                            responseCode = "200",
+                            description = "Avatar image returned successfully",
+                            content = {
+                                    @Content(
+                                            mediaType = "image/jpeg",
+                                            schema = @Schema(type = "string", format = "binary")
+                                    ),
+                                    @Content(
+                                            mediaType = "image/png",
+                                            schema = @Schema(type = "string", format = "binary")
+                                    )
+                            }
+                    ),
+                    @ApiResponse(
+                            responseCode = "304",
+                            description = "Not modified: the client already has the current avatar (matching If-None-Match / ETag)"
+                    ),
+                    @ApiResponse(
+                            responseCode = "404",
+                            description = "Person or avatar not found"
+                    )
+            }
+    )
+    ResponseEntity<Resource> getAvatar(Long id);
+
+    // DELETE /person/v2/{id}/avatar
+    @Operation(
+            summary = "Delete a Person avatar",
+            description = "Removes the avatar associated with an existing person. "
+                    + "The image file is deleted from storage after the change is saved. "
+                    + "If the person has no avatar, nothing changes and 204 is still returned",
+            responses = {
+                    @ApiResponse(
+                            responseCode = "204",
+                            description = "Avatar successfully removed (no content returned)"
+                    ),
+                    @ApiResponse(
+                            responseCode = "400",
+                            description = "Invalid ID (not a number)"
+                    ),
+                    @ApiResponse(
+                            responseCode = "404",
+                            description = "Person not found"
+                    )
+            }
+    )
+    ResponseEntity<Void> deleteAvatar(Long id);
 
 }

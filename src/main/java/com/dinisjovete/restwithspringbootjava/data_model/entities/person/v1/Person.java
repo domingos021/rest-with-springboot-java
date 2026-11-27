@@ -64,6 +64,15 @@ public class Person implements Serializable {
     @Column(nullable = false)
     private PersonRole role;
 
+    /**
+     * Nome da imagem de avatar armazenada no serviço de arquivos.
+     *
+     * <p>O banco guarda somente a chave do arquivo (por exemplo, UUID + extensão).
+     * A coluna permite {@code null} para pessoas sem avatar.</p>
+     */
+    @Column(name = "avatar", nullable = true, length = 255)
+    private String avatar;
+
     /*
      * RELACIONAMENTOS (de propósito, não existem aqui)
      *
@@ -81,15 +90,49 @@ public class Person implements Serializable {
     public Person() {
     }
 
-    public Person(Long id,
-                  String firstName,
-                  String lastName,
-                  String cpf,
-                  String email,
-                  String password,
-                  String address,
-                  String gender,
-                  PersonRole role
+    /**
+     * Construtor mantido para preservar as chamadas existentes, incluindo o seed.
+     * Como o avatar é opcional, as pessoas criadas por este construtor ficam sem avatar.
+     */
+    public Person(
+            Long id,
+            String firstName,
+            String lastName,
+            String cpf,
+            String email,
+            String password,
+            String address,
+            String gender,
+            PersonRole role
+    ) {
+        this(
+                id,
+                firstName,
+                lastName,
+                cpf,
+                email,
+                password,
+                address,
+                gender,
+                null,
+                role
+        );
+    }
+
+    /**
+     * Construtor completo, incluindo a chave opcional do avatar.
+     */
+    public Person(
+            Long id,
+            String firstName,
+            String lastName,
+            String cpf,
+            String email,
+            String password,
+            String address,
+            String gender,
+            String avatar,
+            PersonRole role
     ) {
         this.id = id;
         this.firstName = firstName;
@@ -99,6 +142,7 @@ public class Person implements Serializable {
         this.password = password;
         this.address = address;
         this.gender = gender;
+        this.avatar = avatar;
         this.role = role;
     }
 
@@ -172,6 +216,14 @@ public class Person implements Serializable {
 
     public void setRole(PersonRole role) {
         this.role = role;
+    }
+
+    public String getAvatar() {
+        return avatar;
+    }
+
+    public void setAvatar(String avatar) {
+        this.avatar = avatar;
     }
 
     @Override
