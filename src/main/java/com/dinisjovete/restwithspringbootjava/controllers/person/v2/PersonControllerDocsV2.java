@@ -6,6 +6,7 @@ import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonInsertDTO
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonPatchDTOV2;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonUpdateDTOV2;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -17,6 +18,8 @@ import org.springframework.http.ResponseEntity;
 import io.swagger.v3.oas.annotations.Parameter;
 import org.springframework.core.io.Resource;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
 
 /*
  * As anotações de mapeamento e vinculação do Spring MVC
@@ -286,6 +289,74 @@ public interface PersonControllerDocsV2 {
             }
     )
     PersonDTOV2 patch(Long id, PersonPatchDTOV2 personPatch);
+
+    // POST /person/v2/massCreation
+    @Operation(
+            summary = "Import People in bulk",
+            description = "Here we are creating several people from a CSV or XLSX file. "
+                    + "Each data row becomes one person. The import is all or nothing: "
+                    + "if any row is invalid, no person is saved",
+            responses = {
+                    /*
+                     * 201 - sucesso
+                     *
+                     * O retorno é uma LISTA de PersonDTOV2, por isso o schema usa
+                     * @ArraySchema: sem ele, o Swagger mostraria um único objeto
+                     * em vez de um array.
+                     */
+                    @ApiResponse(
+                            responseCode = "201",
+                            description = "People successfully created",
+                            content = {
+                                    @Content(
+                                            mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                            array = @ArraySchema(schema = @Schema(implementation = PersonDTOV2.class))
+                                    ),
+                                    @Content(
+                                            mediaType = MediaType.APPLICATION_XML_VALUE,
+                                            array = @ArraySchema(schema = @Schema(implementation = PersonDTOV2.class))
+                                    ),
+                                    @Content(
+                                            mediaType = CustomMediaType.APPLICATION_YAML_VALUE,
+                                            array = @ArraySchema(schema = @Schema(implementation = PersonDTOV2.class))
+                                    )
+                            }
+                    ),
+                    /*
+                     * 400 - arquivo inválido
+                     * Arquivo vazio, cabeçalho sem as colunas obrigatórias ou linha
+                     * com valor inválido (a mensagem informa a linha e a coluna).
+                     */
+                    @ApiResponse(
+                            responseCode = "400",
+                            description = "Empty file, missing required columns or invalid row (the message says which row and column)"
+                    ),
+                    /*
+                     * 409 - conflito
+                     * E-mail ou CPF do arquivo já cadastrado no banco.
+                     */
+                    @ApiResponse(
+                            responseCode = "409",
+                            description = "E-mail or CPF already registered"
+                    ),
+                    @ApiResponse(
+                            responseCode = "400",
+                            description = "Unsupported file extension (use .csv or .xlsx)"
+                    ),
+                    @ApiResponse(
+                            responseCode = "415",
+                            description = "Content-Type different from multipart/form-data"
+                    )
+            }
+    )
+    ResponseEntity<List<PersonDTOV2>> massCreation(
+            @Parameter(
+                    description = "CSV or XLSX file with the people to import (one person per row)",
+                    required = true,
+                    schema = @Schema(type = "string", format = "binary")
+            )
+            MultipartFile file
+    );
 
 
     // DELETE /person/v2/{id}

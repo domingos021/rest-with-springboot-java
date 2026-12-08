@@ -1,5 +1,7 @@
 package com.dinisjovete.restwithspringbootjava.services.person.v2;
 
+import com.dinisjovete.restwithspringbootjava.csv_excel.file_importer.contract.FileImporter;
+import com.dinisjovete.restwithspringbootjava.csv_excel.file_importer.factory.FileImporterFactory;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonDTOV2;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonInsertDTOV2;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonPatchDTOV2;
@@ -7,25 +9,26 @@ import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonUpdateDTO
 import com.dinisjovete.restwithspringbootjava.data_model.entities.enums.PersonRole;
 import com.dinisjovete.restwithspringbootjava.data_model.entities.person.v1.Person;
 import com.dinisjovete.restwithspringbootjava.exception.ResourceConflictException;
+import com.dinisjovete.restwithspringbootjava.exception.excel_csv.InvalidFileContentException;
+import com.dinisjovete.restwithspringbootjava.exception.excel_csv.UnsupportedFileFormatException;
 import com.dinisjovete.restwithspringbootjava.exception.project_exception.ResourceNotFoundException;
 import com.dinisjovete.restwithspringbootjava.mappers.mapperstruct.person.v2.PersonMapper_MapStructV2;
 import com.dinisjovete.restwithspringbootjava.repositories.PersonRepository;
 import com.dinisjovete.restwithspringbootjava.repositories.book.BookRepository;
-import com.dinisjovete.restwithspringbootjava.services.upload_download.FileStorageService;
+import com.dinisjovete.restwithspringbootjava.services.upload_download.TransactionalFileCleanup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.util.unit.DataSize;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.List;
 
 /*
@@ -36,6 +39,7 @@ import java.util.List;
  *
  * Person não carrega livros, pedidos nem produtos: esses dados são tratados
  * pelos serviços e DTOs de cada contexto (Book, Order, Product).
+ * O avatar é tratado pelo PersonAvatarServiceV2.
  *
  * Fluxo de camadas:
  *
@@ -44,7 +48,6 @@ import java.util.List;
  *   Service     -> aplica regras de negócio e coordena as operações
  *       |--> Mapper     (DTO <-> Entity)
  *       |--> Repository (acesso ao banco de dados)
- *       |--> FileStorageService (armazenamento dos arquivos no disco)
  * ============================================================================
  */
 @Service
@@ -60,13 +63,8 @@ public class PersonServiceV2 {
     private final BookRepository bookRepository; // usado para proteger a exclusão de autores
     private final PersonMapper_MapStructV2 mapper; // MapStruct: conversão gerada em tempo de compilação
     private final PasswordEncoder passwordEncoder;
-    private final FileStorageService fileStorageService;
-
-    /**
-     * Tamanho máximo do avatar em bytes, lido de app.avatar.max-size
-     * (application.properties; padrão 2MB, sobrescrevível por AVATAR_MAX_SIZE).
-     */
-    private final long maxAvatarSizeBytes;
+    private final TransactionalFileCleanup fileCleanup; // remove o avatar depois do commit
+    private final FileImporterFactory fileImporterFactory; // escolhe CSV ou XLSX pela extensão
 
     // Construtor único: o Spring injeta as dependências sem precisar de @Autowired
     public PersonServiceV2(
@@ -74,16 +72,15 @@ public class PersonServiceV2 {
             BookRepository bookRepository,
             PersonMapper_MapStructV2 mapper,
             PasswordEncoder passwordEncoder,
-            FileStorageService fileStorageService,
-            // O Spring converte textos como "2MB" ou "500KB" em DataSize automaticamente.
-            @Value("${app.avatar.max-size}") DataSize maxAvatarSize
+            TransactionalFileCleanup fileCleanup,
+            FileImporterFactory fileImporterFactory
     ) {
         this.repository = repository;
         this.bookRepository = bookRepository;
         this.mapper = mapper;
         this.passwordEncoder = passwordEncoder;
-        this.fileStorageService = fileStorageService;
-        this.maxAvatarSizeBytes = maxAvatarSize.toBytes();
+        this.fileCleanup = fileCleanup;
+        this.fileImporterFactory = fileImporterFactory;
     }
 
     /*
@@ -97,21 +94,19 @@ public class PersonServiceV2 {
 
         logger.info("Finding one Person!");
 
-        Person entity = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND_MESSAGE));
-
-        return mapper.mapEntityToDto(entity);
+        return mapper.mapEntityToDto(findPersonOrThrow(id));
     }
 
     /*
      * FIND ALL COM PAGINAÇÃO
-     * Busca uma página de pessoas no repositório usando as informações de
-     * paginação recebidas em pageable (página, tamanho e ordenação).
-     * Converte cada entidade Person em PersonDTOV2 e preserva os metadados
-     * da página, como número da página, tamanho e total de registros.
+     * Busca uma página de pessoas usando as informações de paginação recebidas
+     * em pageable (página, tamanho e ordenação). Cada Person é convertida em
+     * PersonDTOV2 e os metadados da página (número, tamanho e total de
+     * registros) são preservados.
      */
     @Transactional(readOnly = true)
     public Page<PersonDTOV2> findAll(Pageable pageable) {
+
         logger.info("Finding all Persons with pagination!");
 
         return repository.findAll(pageable)
@@ -135,71 +130,37 @@ public class PersonServiceV2 {
 
         logger.info("Creating a new Person!");
 
-        // 1ª: verifica no repositório se já existe um registro com o mesmo e-mail.
         if (repository.existsByEmail(personDto.getEmail())) {
             throw new ResourceConflictException("E-mail já cadastrado!");
         }
 
-        // 2ª: verifica no repositório se já existe um registro com o mesmo CPF.
         if (repository.existsByCpf(personDto.getCpf())) {
             throw new ResourceConflictException("CPF já cadastrado!");
         }
 
-        // 3ª: converte o DTO em entidade para aplicar as regras de negócio.
         Person person = mapper.mapDtoToEntity(personDto);
 
-        // 4ª: a senha é obrigatória (@NotBlank no PersonInsertDTOV2) e nunca é salva em texto puro.
-        /*
-         * Verifica se a senha foi informada
-         * (não é nula) e se contém pelo menos
-         * um caractere (não está vazia).
-         */
-        if (personDto.getPassword() != null && !personDto.getPassword().isEmpty()) {
-            /*
-             * Como a senha foi validada na verificação anterior,
-             * ela é criptografada com BCrypt antes de ser
-             * armazenada no banco de dados.
-             */
-            person.setPassword(passwordEncoder.encode(personDto.getPassword()));
-        }
+        // A senha é obrigatória (@NotBlank em PersonInsertDTOV2) e nunca é salva
+        // em texto puro: sobrescreve a cópia feita pelo mapper com o hash BCrypt.
+        person.setPassword(passwordEncoder.encode(personDto.getPassword()));
 
-        /*
-         * Se nenhum role for informado, define CLIENT como padrão.
-         *
-         * Isso evita que um usuário mal-intencionado tente criar
-         * um registro com privilégios elevados, como ADMIN.
-         *
-         * Além disso, a validação do role é realizada no DTO,
-         * que aceita apenas os valores definidos no enum PersonRole.
-         */
+        // O DTO só garante que o role pertença ao enum PersonRole. Quem pode
+        // atribuir um role elevado (ex.: ADMIN) é decisão da camada de segurança.
         if (person.getRole() == null) {
             person.setRole(PersonRole.CLIENT);
         }
 
-        /*
-         * Se todas as verificações acima forem atendidas,
-         * salva o novo usuário no banco de dados.
-         */
         Person savedPerson = repository.save(person);
 
-        /*
-         * Retorna o DTO de resposta, que não expõe a senha
-         * nem outros dados internos.
-         *
-         * A conversão é realizada pelo MapStruct, que gera
-         * o código de mapeamento em tempo de compilação.
-         *
-         * O mesmo DTO é utilizado nos métodos findById e
-         * findAll, garantindo consistência nas respostas da API.
-         */
+        // O DTO de resposta não expõe a senha e é o mesmo usado em findById e
+        // findAll, o que mantém as respostas da API consistentes.
         return mapper.mapEntityToDto(savedPerson);
     }
 
     /*
      * UPDATE
-     * Busca a entidade existente, copia somente os campos permitidos do
-     * PersonUpdateDTOV2 (id, cpf, email, senha e role permanecem intactos)
-     * e devolve o DTO atualizado.
+     * Copia somente os campos permitidos do PersonUpdateDTOV2 (id, cpf, email,
+     * senha e role permanecem intactos) e devolve o DTO atualizado.
      *
      * Como a entidade é gerenciada dentro da transação, o Hibernate grava
      * a alteração no commit; o save() mantém a intenção explícita.
@@ -209,14 +170,32 @@ public class PersonServiceV2 {
 
         logger.info("Updating one Person!");
 
-        Person entity = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND_MESSAGE));
+        Person entity = findPersonOrThrow(id);
 
         mapper.updateEntityFromDTO(dto, entity);
 
         Person updatedPerson = repository.save(entity);
 
         return mapper.mapEntityToDto(updatedPerson);
+    }
+
+    /*
+     * PATCH
+     * Atualiza apenas os campos informados no PersonPatchDTOV2: o MapStruct
+     * ignora campos nulos, preservando os demais dados da entidade.
+     */
+    @Transactional
+    public PersonDTOV2 patch(Long id, PersonPatchDTOV2 patchDTO) {
+
+        logger.info("Patching one Person!");
+
+        Person entity = findPersonOrThrow(id);
+
+        mapper.updateEntityFromPatchDTO(patchDTO, entity);
+
+        Person patchedPerson = repository.save(entity);
+
+        return mapper.mapEntityToDto(patchedPerson);
     }
 
     /*
@@ -227,14 +206,16 @@ public class PersonServiceV2 {
      *
      * Quando a entidade Order existir, a mesma checagem vale para pedidos:
      * orderRepository.existsByPersonId(id).
+     *
+     * O arquivo do avatar só é removido depois que a exclusão for confirmada
+     * no banco.
      */
     @Transactional
     public void delete(Long id) {
 
         logger.info("Deleting one Person!");
 
-        Person entity = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND_MESSAGE));
+        Person entity = findPersonOrThrow(id);
 
         if (bookRepository.existsByAuthorId(id)) {
             throw new ResourceConflictException(
@@ -245,196 +226,82 @@ public class PersonServiceV2 {
 
         repository.delete(entity);
 
-        // O arquivo só é removido depois que a exclusão da pessoa for confirmada no banco.
-        registerFileDeletionAfterCommit(avatarToDelete);
+        fileCleanup.deleteAfterCommit(avatarToDelete);
     }
 
     /*
-     * PATCH
-     * Busca a entidade existente pelo ID. Utiliza o MapStruct para atualizar
-     * apenas os campos informados no PersonPatchDTOV2 (graças à estratégia de
-     * ignorar nulos), preservando os demais dados e salvando no banco.
+     * MASS CREATION (IMPORTAÇÃO EM MASSA)
+     * Importa pessoas de um arquivo CSV ou XLSX e devolve as pessoas criadas.
+     *
+     * Fluxo:
+     * - valida o arquivo (vazio ou sem nome);
+     * - a FileImporterFactory escolhe o importer pela extensão do arquivo;
+     * - o importer converte as linhas em PersonDTOV2 (conteúdo inválido lança
+     *   InvalidFileContentException, tratada como HTTP 400);
+     * - cada DTO vira Person e todas são salvas de uma vez.
+     *
+     * Regras aplicadas:
+     * - E-mail e CPF já cadastrados interrompem a importação (HTTP 409),
+     *   como no create().
+     * - O ID do arquivo é ignorado: a importação só CRIA pessoas. Sem isso,
+     *   o saveAll trataria a entidade como existente e poderia atualizar
+     *   uma pessoa já cadastrada sem avisar.
+     * - A operação é "tudo ou nada": se uma pessoa falhar, nenhuma é salva.
+     *
+     * Erro de leitura do arquivo (IOException) é falha do servidor, então vira
+     * UncheckedIOException (HTTP 500), e não erro do arquivo do usuário.
      */
     @Transactional
-    public PersonDTOV2 patch(Long id, PersonPatchDTOV2 patchDTO) {
+    public List<PersonDTOV2> massCreation(MultipartFile file) {
 
-        logger.info("Patching one Person!");
+        logger.info("Importing people from file!");
 
-        Person entity = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND_MESSAGE));
-
-        // Atualiza in-place apenas os campos presentes no DTO (campos null são ignorados).
-        mapper.updateEntityFromPatchDTO(patchDTO, entity);
-
-        Person patchedPerson = repository.save(entity);
-
-        return mapper.mapEntityToDto(patchedPerson);
-    }
-
-    /**
-     * Armazena ou substitui o avatar de uma pessoa.
-     *
-     * <p>O arquivo novo é salvo antes de sua chave ser persistida. Se a transação
-     * falhar, o arquivo novo é removido. Após o commit, o arquivo anterior é excluído.</p>
-     *
-     * @param id identificador da pessoa
-     * @param file imagem enviada para ser usada como avatar
-     * @return DTO da pessoa atualizado
-     */
-    @Transactional
-     // Recebe do controller o ID da pessoa e o arquivo do novo avatar.
-    public PersonDTOV2 uploadAvatar(Long id, MultipartFile file) {
-        // Busca a pessoa no banco. Se o ID não existir, lança uma exceção.
-        Person person = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND_MESSAGE));
-
-        // Guarda a chave do avatar atual para removê-lo somente depois do commit.
-        String previousAvatar = person.getAvatar();
-
-        // Valida o formato e o tamanho e armazena o novo arquivo.
-        // O método retorna a chave gerada, que será associada à pessoa no banco.
-        String newAvatar = fileStorageService.storeFile(
-                file,
-                FileStorageService.IMAGE_EXTENSIONS,
-                maxAvatarSizeBytes
-        );
-
-        // Atualiza a entidade gerenciada pelo Hibernate.
-        // A chave é o nome do arquivo; o caminho completo é construído
-        // pelo FileStorageService quando necessário.
-        person.setAvatar(newAvatar);
-
-        // Registra a limpeza dos arquivos conforme o resultado da transação:
-        // em caso de rollback, remove o arquivo novo; após o commit,
-        // remove o avatar anterior, se existir.
-        registerAvatarFileSynchronization(newAvatar, previousAvatar);
-
-        // Persiste as alterações no commit da transação.
-        Person savedPerson = repository.save(person);
-
-        // Converte a entidade atualizada para DTO e retorna ao controller.
-        return mapper.mapEntityToDto(savedPerson);
-    }
-
-    /**
-     * Carrega o avatar associado à pessoa.
-     *
-     * @param id identificador da pessoa
-     * @return avatar como recurso do Spring
-     * @throws ResourceNotFoundException se a pessoa não existir ou não tiver avatar
-     */
-    @Transactional(readOnly = true)
-    public Resource getAvatar(Long id) {
-        Person person = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND_MESSAGE));
-
-        if (person.getAvatar() == null || person.getAvatar().isBlank()) {
-            throw new ResourceNotFoundException(
-                    "Esta pessoa não possui avatar cadastrado.");
+        if (file == null || file.isEmpty()) {
+            throw new InvalidFileContentException("Arquivo vazio!");
         }
 
-        return fileStorageService.loadFileAsResource(person.getAvatar());
-    }
+        String fileName = file.getOriginalFilename();
+        if (fileName == null) {
+            throw new UnsupportedFileFormatException("Nome do arquivo inválido!");
+        }
 
-    /**
-     * Remove o avatar de uma pessoa.
-     *
-     * <p>A chave é limpa no banco e o arquivo só é excluído do disco depois do commit.
-     * Se a pessoa não tiver avatar, a operação não altera nada (idempotente).</p>
-     *
-     * @param id identificador da pessoa
-     * @return DTO da pessoa atualizado
-     * @throws ResourceNotFoundException se a pessoa não existir
-     */
-    @Transactional
-    public PersonDTOV2 deleteAvatar(Long id) {
-        logger.info("Deleting Person avatar!");
+        try (InputStream is = file.getInputStream()) {
 
-        Person person = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND_MESSAGE));
+            FileImporter importer = fileImporterFactory.getFileImporter(fileName);
 
-        String avatarToDelete = person.getAvatar();
+            List<PersonDTOV2> dtos = importer.importFile(is);
 
-        person.setAvatar(null);
-        Person savedPerson = repository.save(person);
+            List<Person> entities = new ArrayList<>();
 
-        registerFileDeletionAfterCommit(avatarToDelete);
+            for (PersonDTOV2 dto : dtos) {
 
-        return mapper.mapEntityToDto(savedPerson);
-    }
-
-    /**
-     * Remove o arquivo novo em caso de rollback e o arquivo anterior após o commit.
-     *
-     * @param newAvatar nome do novo arquivo armazenado
-     * @param previousAvatar nome do arquivo anterior, se existir
-     */
-    private void registerAvatarFileSynchronization(
-            String newAvatar,
-            String previousAvatar
-    ) {
-        TransactionSynchronizationManager.registerSynchronization(
-                new TransactionSynchronization() {
-                    @Override
-                    public void afterCommit() {
-                        if (previousAvatar != null
-                                && !previousAvatar.isBlank()
-                                && !previousAvatar.equals(newAvatar)) {
-                            deleteFileQuietly(previousAvatar);
-                        }
-                    }
-
-                    @Override
-                    public void afterCompletion(int status) {
-                        // Só apaga com rollback confirmado. Em STATUS_UNKNOWN (resultado incerto
-                        // do commit) o arquivo é mantido: um arquivo órfão é menos grave que
-                        // uma referência quebrada no banco.
-                        if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
-                            deleteFileQuietly(newAvatar);
-                        }
-                    }
+                if (repository.existsByEmail(dto.getEmail())) {
+                    throw new ResourceConflictException("E-mail já cadastrado: " + dto.getEmail());
                 }
-        );
-    }
 
-    /**
-     * Agenda a exclusão de um arquivo para depois do commit da transação atual.
-     *
-     * <p>Se a transação sofrer rollback, o arquivo é mantido, pois o banco ainda
-     * poderá referenciá-lo.</p>
-     *
-     * @param fileName nome do arquivo a excluir após o commit
-     */
-    private void registerFileDeletionAfterCommit(String fileName) {
-        if (fileName == null || fileName.isBlank()) {
-            return;
-        }
-
-        TransactionSynchronizationManager.registerSynchronization(
-                new TransactionSynchronization() {
-                    @Override
-                    public void afterCommit() {
-                        deleteFileQuietly(fileName);
-                    }
+                if (repository.existsByCpf(dto.getCpf())) {
+                    throw new ResourceConflictException("CPF já cadastrado: " + dto.getCpf());
                 }
-        );
+
+                Person person = mapper.mapDtoToEntity(dto);
+                person.setId(null); // só cria; nunca atualiza uma pessoa existente
+
+                entities.add(person);
+            }
+
+            return repository.saveAll(entities).stream()
+                    .map(mapper::mapEntityToDto)
+                    .toList();
+
+        } catch (IOException e) {
+            throw new UncheckedIOException("Erro ao ler o arquivo!", e);
+        }
     }
 
-    /**
-     * Tenta excluir um arquivo sem mascarar o resultado da operação principal.
-     *
-     * @param fileName nome do arquivo a excluir
-     */
-    private void deleteFileQuietly(String fileName) {
-        try {
-            fileStorageService.deleteFile(fileName);
-        } catch (RuntimeException exception) {
-            logger.warn(
-                    "Não foi possível excluir o arquivo armazenado '{}'.",
-                    fileName,
-                    exception
-            );
-        }
+    // Busca a pessoa ou lança ResourceNotFoundException (HTTP 404).
+    private Person findPersonOrThrow(Long id) {
+        return repository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException(NOT_FOUND_MESSAGE));
     }
 }
 
@@ -457,8 +324,8 @@ public class PersonServiceV2 {
  * duplicado ou autor com livros) rodam no mesmo contexto da gravação.
  *
  * Onde é aplicada:
- *   - Métodos que gravam (create, update, delete, patch, uploadAvatar, deleteAvatar) -> @Transactional
- *   - Métodos que só leem (findById, findAll, getAvatar)              -> @Transactional(readOnly = true)
+ *   - Métodos que gravam (create, update, patch, delete, massCreation) -> @Transactional
+ *   - Métodos que só leem (findById, findAll)                          -> @Transactional(readOnly = true)
  *
  * Fica no Service porque é onde as regras de negócio e as operações no banco
  * se juntam. Controller e Mapper não acessam o banco, e o Repository já é

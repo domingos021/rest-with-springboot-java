@@ -1,6 +1,10 @@
 package com.dinisjovete.restwithspringbootjava.exception.handler;
 
 import com.dinisjovete.restwithspringbootjava.exception.ExceptionResponse;
+import com.dinisjovete.restwithspringbootjava.exception.ResourceConflictException;
+import com.dinisjovete.restwithspringbootjava.exception.email.EmailException;
+import com.dinisjovete.restwithspringbootjava.exception.excel_csv.InvalidFileContentException;
+import com.dinisjovete.restwithspringbootjava.exception.excel_csv.UnsupportedFileFormatException;
 import com.dinisjovete.restwithspringbootjava.exception.project_exception.ResourceNotFoundException;
 import com.dinisjovete.restwithspringbootjava.exception.upload.FileStorageException;
 import com.dinisjovete.restwithspringbootjava.exception.upload.InvalidFileException;
@@ -132,6 +136,59 @@ public class CustomEntityResponseHandler_RealProject
         return buildResponse(exception, request, HttpStatus.BAD_REQUEST);
     }
 
+    /**
+     * Trata arquivos de importação (CSV ou XLSX) cujo CONTEÚDO é inválido:
+     * arquivo vazio, colunas obrigatórias em falta, linha malformada ou valor
+     * que não pode ser convertido (número, data ou perfil).
+     *
+     * A mensagem já informa a linha/registro e a coluna com problema, então é
+     * devolvida ao cliente para que ele saiba exatamente o que corrigir.
+     * Por ser um erro do arquivo enviado, e não do servidor, não é registrada
+     * como erro no log.
+     *
+     * @return resposta HTTP 400 (BAD_REQUEST)
+     */
+    @ExceptionHandler(InvalidFileContentException.class)
+    public final ResponseEntity<ExceptionResponse> handleInvalidFileContentException(
+            InvalidFileContentException exception,
+            WebRequest request) {
+
+        return buildResponse(exception, request, HttpStatus.BAD_REQUEST);
+    }
+
+    /**
+     * Trata tentativas de importar ou exportar arquivos com formato não suportado,
+     * como extensões diferentes de CSV ou Excel.
+     *
+     * @return resposta HTTP 400 (BAD_REQUEST)
+     */
+    @ExceptionHandler(UnsupportedFileFormatException.class)
+    public final ResponseEntity<ExceptionResponse> handleUnsupportedFileFormat(
+            UnsupportedFileFormatException exception,
+            WebRequest request) {
+
+        return buildResponse(exception, request, HttpStatus.BAD_REQUEST);
+    }
+
+    // ---------------------------------------------------------------------
+    // Conflitos (409)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Trata tentativas de cadastrar um recurso que já existe, como e-mail ou CPF
+     * duplicado. É um erro do cliente (dado em conflito), não do servidor, por isso
+     * não é registrado como erro no log.
+     *
+     * @return resposta HTTP 409 (CONFLICT)
+     */
+    @ExceptionHandler(ResourceConflictException.class)
+    public final ResponseEntity<ExceptionResponse> handleResourceConflictException(
+            ResourceConflictException exception,
+            WebRequest request) {
+
+        return buildResponse(exception, request, HttpStatus.CONFLICT);
+    }
+
     // ---------------------------------------------------------------------
     // Falhas do servidor (500)
     // ---------------------------------------------------------------------
@@ -185,5 +242,25 @@ public class CustomEntityResponseHandler_RealProject
                 request.getDescription(false));
 
         return new ResponseEntity<>(response, status);
+    }
+
+
+    /**
+     * Trata falhas no envio de e-mails, como erro de autenticação,
+     * servidor SMTP indisponível ou problema ao montar a mensagem.
+     *
+     * A causa técnica é registrada no log; o cliente recebe apenas a
+     * mensagem definida na {@link EmailException}.
+     *
+     * @return resposta HTTP 500 (INTERNAL_SERVER_ERROR)
+     */
+    @ExceptionHandler(EmailException.class)
+    public final ResponseEntity<ExceptionResponse> handleEmailException(
+            EmailException exception,
+            WebRequest request) {
+
+        logger.error("Falha ao enviar e-mail", exception);
+
+        return buildResponse(exception, request, HttpStatus.INTERNAL_SERVER_ERROR);
     }
 }

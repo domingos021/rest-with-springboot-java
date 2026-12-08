@@ -1,48 +1,44 @@
 package com.dinisjovete.restwithspringbootjava.services.person.v2;
 
+import com.dinisjovete.restwithspringbootjava.csv_excel.file_importer.contract.FileImporter;
+import com.dinisjovete.restwithspringbootjava.csv_excel.file_importer.factory.FileImporterFactory;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonDTOV2;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonInsertDTOV2;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonUpdateDTOV2;
 import com.dinisjovete.restwithspringbootjava.data_model.entities.enums.PersonRole;
 import com.dinisjovete.restwithspringbootjava.data_model.entities.person.v1.Person;
 import com.dinisjovete.restwithspringbootjava.exception.ResourceConflictException;
+import com.dinisjovete.restwithspringbootjava.exception.excel_csv.InvalidFileContentException;
+import com.dinisjovete.restwithspringbootjava.exception.excel_csv.UnsupportedFileFormatException;
 import com.dinisjovete.restwithspringbootjava.exception.project_exception.ResourceNotFoundException;
-import com.dinisjovete.restwithspringbootjava.exception.upload.FileStorageException;
-import com.dinisjovete.restwithspringbootjava.exception.upload.InvalidFileException;
 import com.dinisjovete.restwithspringbootjava.mappers.mapperstruct.person.v2.PersonMapper_MapStructV2;
 import com.dinisjovete.restwithspringbootjava.mocks.v2.MockPersonV2;
 import com.dinisjovete.restwithspringbootjava.repositories.PersonRepository;
 import com.dinisjovete.restwithspringbootjava.repositories.book.BookRepository;
-import com.dinisjovete.restwithspringbootjava.services.upload_download.FileStorageService;
-import org.junit.jupiter.api.AfterEach;
+import com.dinisjovete.restwithspringbootjava.services.upload_download.TransactionalFileCleanup;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.InOrder;
+import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.springframework.core.io.ByteArrayResource;
-import org.springframework.core.io.Resource;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.util.unit.DataSize;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -50,8 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.any;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -71,10 +67,13 @@ import static org.mockito.Mockito.when;
  *          |
  *      PersonServiceV2       <- UNIDADE TESTADA (código real, executado de verdade)
  *          |
- *     +----+-----------+----------------+
- *     |                |                |
- *  Repository        Mapper       PasswordEncoder
- *    (Mock)          (Mock)           (Mock)
+ *     +----+-----------+----------------+-------------------+
+ *     |                |                |                   |
+ *  Repository        Mapper       PasswordEncoder   TransactionalFileCleanup
+ *    (Mock)          (Mock)           (Mock)                (Mock)
+ *
+ * Também é mock a FileImporterFactory (e o FileImporter que ela devolve), usada
+ * na importação em massa para escolher entre CSV e XLSX.
  *
  * Nada de banco, nada de Spring, nada de BCrypt real. O Mockito cria "dublês"
  * das dependências e nós controlamos o que eles devolvem. Por isso o teste é
@@ -97,11 +96,21 @@ import static org.mockito.Mockito.when;
  *   - create():  criptografar a senha, aplicar a Role padrão CLIENT.
  *   - findById / update / delete: lançar ResourceNotFoundException quando o ID
  *     não existe e NÃO executar nenhuma escrita nesse caso.
- *   - uploadAvatar / deleteAvatar / delete: o arquivo do avatar só é apagado DEPOIS
- *     do commit (e o arquivo novo é apagado se houver rollback). O FileStorageService
- *     é um mock; a transação é simulada com TransactionSynchronizationManager.
+ *   - delete(): bloquear a remoção de autor com livros e pedir a exclusão do
+ *     arquivo do avatar à classe TransactionalFileCleanup (um mock aqui).
+ *   - massCreation(): rejeitar arquivo vazio ou sem nome, bloquear e-mail/CPF
+ *     duplicado (409) sem salvar nada, ignorar o ID do arquivo (só cria) e
+ *     converter falha de leitura em erro de servidor. O parse das linhas
+ *     fica nos testes dos importers.
  *
  * Por isso cada método tem o caminho feliz E o caminho de erro/borda.
+ *
+ *
+ * ONDE ESTÃO OS OUTROS TESTES DESTA FUNCIONALIDADE
+ * ------------------------------------------------
+ *   - Avatar (upload, consulta e remoção) -> PersonAvatarServiceV2Test
+ *   - Quando o arquivo é apagado (commit, rollback, resultado incerto)
+ *                                         -> TransactionalFileCleanupTest
  *
  *
  * PADRÃO DE ESCRITA: ARRANGE / ACT / ASSERT (+ VERIFY)
@@ -146,19 +155,14 @@ class PersonServiceV2Test {
     private MockPersonV2 input;
 
     /*
-     * Limite de avatar usado nos testes: 2 MB, o mesmo valor padrão de app.avatar.max-size.
-     * O service recebe esse limite como DataSize no construtor e o converte em bytes.
-     */
-    private static final long MAX_AVATAR_BYTES = 2L * 1024 * 1024;
-
-    /*
-     * O PersonServiceV2 REAL, criado à mão no setUp().
+     * O PersonServiceV2 REAL, criado pelo Mockito.
      *
-     * Por que não usamos mais @InjectMocks? O construtor do service recebe um DataSize
-     * (o limite do avatar), que não é um mock. O @InjectMocks passaria null nesse
-     * parâmetro e o construtor quebraria com NullPointerException. Criando com "new",
-     * cada dependência fica explícita e o limite é um valor que controlamos.
+     * Todas as dependências do construtor agora são mocks, então o @InjectMocks
+     * consegue montar o service sozinho, passando cada @Mock pelo TIPO.
+     * (Antes isso não funcionava: o construtor recebia um DataSize, que não é mock.
+     * O limite de tamanho do avatar passou para o PersonAvatarServiceV2.)
      */
+    @InjectMocks
     private PersonServiceV2 service;
 
     /* @Mock: dublês das dependências. Não executam código real; devolvem o que mandarmos. */
@@ -174,74 +178,34 @@ class PersonServiceV2Test {
     @Mock
     private BookRepository bookRepository;
 
+    /*
+     * Mock do agendador de exclusão de arquivos. Aqui só conferimos SE o service
+     * pediu a exclusão e com qual nome. QUANDO o arquivo é de fato apagado
+     * (depois do commit, nunca no rollback) é testado em TransactionalFileCleanupTest.
+     * Como é mock, não precisamos ligar nenhuma transação nestes testes.
+     */
     @Mock
-    private FileStorageService fileStorageService;
+    private TransactionalFileCleanup fileCleanup;
 
     /*
-     * Roda antes de CADA @Test. Como os mocks são recriados pelo Mockito a cada
-     * teste, recriamos a fábrica de dados e o service.
-     *
-     * initSynchronization(): o service registra ações para "depois do commit" e
-     * "depois do rollback" (apagar arquivos). Isso só funciona dentro de uma transação.
-     * Num teste unitário não há transação do Spring, então ligamos a sincronização
-     * manualmente. Sem isso, uploadAvatar, deleteAvatar e delete de uma pessoa com
-     * avatar lançam IllegalStateException.
+     * Mock da factory que escolhe CSV ou XLSX, e do importer que ela devolve.
+     * O parse real das linhas é testado em CsvImporterTest / XlsxImporterTest;
+     * aqui só importa o que o service faz com o resultado.
      */
+    @Mock
+    private FileImporterFactory fileImporterFactory;
+
+    @Mock
+    private FileImporter fileImporter;
+
+    /* Captura a lista de pessoas que o service passou ao repository.saveAll(). */
+    @Captor
+    private ArgumentCaptor<List<Person>> peopleCaptor;
+
+    /* Roda antes de CADA @Test: recria a fábrica de dados. */
     @BeforeEach
     void setUp() {
         input = new MockPersonV2();
-
-        service = new PersonServiceV2(
-                repository,
-                bookRepository,
-                mapper,
-                passwordEncoder,
-                fileStorageService,
-                DataSize.ofMegabytes(2)
-        );
-
-        TransactionSynchronizationManager.initSynchronization();
-    }
-
-    /*
-     * Desliga a sincronização ao final de cada teste. A sincronização fica presa à
-     * thread; se não for limpa, "vaza" para o teste seguinte (e o initSynchronization
-     * dele falharia com "Cannot activate transaction synchronization - already active").
-     */
-    @AfterEach
-    void tearDown() {
-        TransactionSynchronizationManager.clearSynchronization();
-    }
-
-    // ========================================================================
-    // Auxiliares para simular o fim da transação
-    // ========================================================================
-
-    /*
-     * Simula um COMMIT: chama, nesta ordem, o que o Spring chamaria nas ações
-     * registradas pelo service (afterCommit e depois afterCompletion COMMITTED).
-     */
-    private void simulateCommit() {
-        List<TransactionSynchronization> synchronizations =
-                TransactionSynchronizationManager.getSynchronizations();
-
-        synchronizations.forEach(TransactionSynchronization::afterCommit);
-        synchronizations.forEach(
-                s -> s.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
-    }
-
-    /*
-     * Simula o fim da transação sem commit (ROLLED_BACK ou UNKNOWN): o Spring só
-     * chama afterCompletion, nunca afterCommit.
-     */
-    private void simulateCompletion(int status) {
-        TransactionSynchronizationManager.getSynchronizations()
-                .forEach(s -> s.afterCompletion(status));
-    }
-
-    /* Imagem fictícia: o FileStorageService é mock, então o conteúdo não é validado. */
-    private MockMultipartFile pngFile() {
-        return new MockMultipartFile("file", "foto.png", "image/png", new byte[]{1, 2, 3});
     }
 
     // ========================================================================
@@ -293,8 +257,8 @@ class PersonServiceV2Test {
     }
 
     // ========================================================================
-// findAll
-// ========================================================================
+    // findAll
+    // ========================================================================
 
     @Test
     @DisplayName("findAll: converte cada entidade em DTO e preserva a ordem")
@@ -454,32 +418,12 @@ class PersonServiceV2Test {
         assertEquals(PersonRole.ADMIN, savedCaptor.getValue().getRole());
     }
 
-    @Test
-    @DisplayName("create: quando a senha é nula, não chama o PasswordEncoder")
-    void create_whenPasswordIsNull_doesNotCallPasswordEncoder() {
-
-        // ARRANGE
-        // Exercita o "if (dto.getPassword() != null)" do Service.
-        // Guardamos a senha original da entidade para provar que ela não foi alterada.
-        Person entity = input.mockEntity(1);
-        entity.setPassword(null); // <- Garante que a entidade mapeada reflete a senha nula
-
-        String passwordBefore = entity.getPassword();
-        PersonInsertDTOV2 insertDto = input.mockInsertDTO(1);
-        insertDto.setPassword(null);
-
-        when(mapper.mapDtoToEntity(insertDto)).thenReturn(entity);
-        when(repository.save(entity)).thenReturn(entity);
-        when(mapper.mapEntityToDto(entity)).thenReturn(input.mockDTO(1));
-
-        // ACT
-        service.create(insertDto);
-
-        // ASSERT / VERIFY
-        // never() garante que a chamada NÃO aconteceu nenhuma vez.
-        verify(passwordEncoder, never()).encode(any());
-        assertEquals(passwordBefore, entity.getPassword());
-    }
+    /*
+     * Não há mais teste de "senha nula" no create: o service sempre criptografa a
+     * senha, porque ela é obrigatória (@NotBlank em PersonInsertDTOV2) e a validação
+     * do DTO barra a requisição antes de chegar aqui. Esse caso pertence ao teste
+     * do Controller/validação, e não à regra de negócio do Service.
+     */
 
     // ========================================================================
     // update
@@ -558,6 +502,10 @@ class PersonServiceV2Test {
         order.verify(bookRepository).existsByAuthorId(1L);
         order.verify(repository).delete(entity);
         verifyNoMoreInteractions(repository, bookRepository);
+
+        // O service sempre repassa o avatar da pessoa (mesmo nulo) ao agendador de
+        // exclusão; quem ignora nome vazio é o TransactionalFileCleanup.
+        verify(fileCleanup).deleteAfterCommit(entity.getAvatar());
     }
 
     @Test
@@ -572,11 +520,12 @@ class PersonServiceV2Test {
 
         // VERIFY
         verify(repository, never()).delete(any());
+        verifyNoInteractions(fileCleanup);
     }
 
     @Test
-    @DisplayName("delete: pessoa com avatar -> o arquivo só é apagado DEPOIS do commit")
-    void delete_whenPersonHasAvatar_deletesFileOnlyAfterCommit() {
+    @DisplayName("delete: pessoa com avatar -> remove do banco e DEPOIS agenda a exclusão do arquivo")
+    void delete_whenPersonHasAvatar_schedulesFileDeletionAfterRemovingPerson() {
 
         // ARRANGE
         Person entity = input.mockEntity(1);
@@ -587,36 +536,15 @@ class PersonServiceV2Test {
 
         // ACT
         service.delete(1L);
-
-        // ASSERT / VERIFY
-        verify(repository).delete(entity);
-        // Antes do commit o arquivo ainda existe: se o commit falhar, o banco continua
-        // apontando para ele.
-        verify(fileStorageService, never()).deleteFile(any());
-
-        simulateCommit();
-
-        verify(fileStorageService).deleteFile("foto.png");
-    }
-
-    @Test
-    @DisplayName("delete: com rollback o arquivo do avatar é mantido")
-    void delete_whenTransactionRollsBack_keepsAvatarFile() {
-
-        // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar("foto.png");
-
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(bookRepository.existsByAuthorId(1L)).thenReturn(false);
-
-        // ACT
-        service.delete(1L);
-        simulateCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
 
         // VERIFY
-        // A pessoa continua no banco, então o arquivo dela não pode sumir.
-        verify(fileStorageService, never()).deleteFile(any());
+        // A exclusão do arquivo só é AGENDADA depois do delete da pessoa. Se ela fosse
+        // agendada antes e o delete falhasse, o service teria pedido a remoção de um
+        // arquivo que ainda pertence a alguém. (O "só apaga depois do commit" é
+        // garantido e testado no TransactionalFileCleanup.)
+        InOrder order = inOrder(repository, fileCleanup);
+        order.verify(repository).delete(entity);
+        order.verify(fileCleanup).deleteAfterCommit("foto.png");
     }
 
     @Test
@@ -634,339 +562,147 @@ class PersonServiceV2Test {
         assertThrows(ResourceConflictException.class, () -> service.delete(1L));
 
         // VERIFY
+        // Nada foi removido e nenhuma exclusão de arquivo foi agendada num caminho de erro.
         verify(repository, never()).delete(any());
-        verifyNoInteractions(fileStorageService);
-        // Nenhuma ação "pós-commit" pode ter sido registrada num caminho de erro.
-        assertTrue(TransactionSynchronizationManager.getSynchronizations().isEmpty());
+        verifyNoInteractions(fileCleanup);
     }
 
     // ========================================================================
-    // uploadAvatar
+    // massCreation
     // ========================================================================
 
     @Test
-    @DisplayName("uploadAvatar: pessoa sem avatar -> grava o arquivo, salva a chave nova e não apaga nada")
-    void uploadAvatar_whenPersonHasNoAvatar_storesFileAndSavesNewKey() {
+    @DisplayName("massCreation: arquivo válido -> importa, ignora o ID do arquivo, salva e devolve os DTOs")
+    void massCreation_whenFileIsValid_savesPeopleWithoutIdAndReturnsDtos() throws IOException {
 
         // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar(null);
-        PersonDTOV2 responseDto = input.mockDTO(1);
-        MockMultipartFile file = pngFile();
+        // MockMultipartFile NÃO é mock do Mockito: é um arquivo real, em memória,
+        // que o Spring oferece para simular um upload.
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "pessoas.csv", "text/csv", "conteudo".getBytes());
 
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(fileStorageService.storeFile(
-                file, FileStorageService.IMAGE_EXTENSIONS, MAX_AVATAR_BYTES))
-                .thenReturn("novo.png");
-        when(repository.save(entity)).thenReturn(entity);
+        PersonDTOV2 importedDto = input.mockDTO(1);
+        PersonDTOV2 responseDto = input.mockDTO(1);
+        Person entity = input.mockEntity(1); // vem com ID 1, para provar que o service o zera
+
+        when(fileImporterFactory.getFileImporter("pessoas.csv")).thenReturn(fileImporter);
+        when(fileImporter.importFile(any())).thenReturn(List.of(importedDto));
+        when(repository.existsByEmail(importedDto.getEmail())).thenReturn(false);
+        when(repository.existsByCpf(importedDto.getCpf())).thenReturn(false);
+        when(mapper.mapDtoToEntity(importedDto)).thenReturn(entity);
+        when(repository.saveAll(any())).thenReturn(List.of(entity));
         when(mapper.mapEntityToDto(entity)).thenReturn(responseDto);
 
         // ACT
-        PersonDTOV2 result = service.uploadAvatar(1L, file);
-        simulateCommit();
+        List<PersonDTOV2> result = service.massCreation(file);
 
         // ASSERT
-        assertSame(responseDto, result);
-        assertEquals("novo.png", entity.getAvatar());
+        assertEquals(List.of(responseDto), result);
 
-        // VERIFY
-        // Não havia avatar anterior e o commit foi confirmado: nada a apagar.
-        verify(fileStorageService, never()).deleteFile(any());
+        // A importação só CRIA: o ID vindo do arquivo não pode chegar ao banco, senão
+        // o saveAll faria um "merge" e poderia sobrescrever uma pessoa existente.
+        verify(repository).saveAll(peopleCaptor.capture());
+        assertNull(peopleCaptor.getValue().get(0).getId());
+
+        // VERIFY - ORDEM
+        // As checagens de duplicidade precisam acontecer ANTES de gravar.
+        InOrder order = inOrder(repository);
+        order.verify(repository).existsByEmail(importedDto.getEmail());
+        order.verify(repository).existsByCpf(importedDto.getCpf());
+        order.verify(repository).saveAll(any());
     }
 
     @Test
-    @DisplayName("uploadAvatar: pessoa com avatar -> só depois do COMMIT apaga o arquivo anterior")
-    void uploadAvatar_whenPersonHasAvatar_deletesPreviousFileAfterCommit() {
+    @DisplayName("massCreation: arquivo vazio lança InvalidFileContentException e não aciona ninguém")
+    void massCreation_whenFileIsEmpty_throwsInvalidFileContentException() {
 
         // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar("antigo.png");
-        MockMultipartFile file = pngFile();
-
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(fileStorageService.storeFile(
-                file, FileStorageService.IMAGE_EXTENSIONS, MAX_AVATAR_BYTES))
-                .thenReturn("novo.png");
-        when(repository.save(entity)).thenReturn(entity);
-        when(mapper.mapEntityToDto(entity)).thenReturn(input.mockDTO(1));
-
-        // ACT
-        service.uploadAvatar(1L, file);
-
-        // VERIFY - ANTES do commit nada foi apagado
-        verify(fileStorageService, never()).deleteFile(any());
-
-        simulateCommit();
-
-        // VERIFY - DEPOIS do commit só o arquivo antigo é removido
-        assertEquals("novo.png", entity.getAvatar());
-        verify(fileStorageService).deleteFile("antigo.png");
-        verify(fileStorageService, never()).deleteFile("novo.png");
-    }
-
-    @Test
-    @DisplayName("uploadAvatar: com ROLLBACK apaga o arquivo novo e mantém o antigo")
-    void uploadAvatar_whenTransactionRollsBack_deletesNewFileAndKeepsPrevious() {
-
-        // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar("antigo.png");
-        MockMultipartFile file = pngFile();
-
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(fileStorageService.storeFile(
-                file, FileStorageService.IMAGE_EXTENSIONS, MAX_AVATAR_BYTES))
-                .thenReturn("novo.png");
-        when(repository.save(entity)).thenReturn(entity);
-        when(mapper.mapEntityToDto(entity)).thenReturn(input.mockDTO(1));
-
-        // ACT
-        service.uploadAvatar(1L, file);
-        simulateCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
-
-        // VERIFY
-        // O banco voltou a apontar para o antigo; o novo ficaria órfão no disco.
-        verify(fileStorageService).deleteFile("novo.png");
-        verify(fileStorageService, never()).deleteFile("antigo.png");
-    }
-
-    @Test
-    @DisplayName("uploadAvatar: com resultado incerto (UNKNOWN) NÃO apaga nenhum arquivo")
-    void uploadAvatar_whenTransactionOutcomeIsUnknown_deletesNothing() {
-
-        // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar("antigo.png");
-        MockMultipartFile file = pngFile();
-
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(fileStorageService.storeFile(
-                file, FileStorageService.IMAGE_EXTENSIONS, MAX_AVATAR_BYTES))
-                .thenReturn("novo.png");
-        when(repository.save(entity)).thenReturn(entity);
-        when(mapper.mapEntityToDto(entity)).thenReturn(input.mockDTO(1));
-
-        // ACT
-        service.uploadAvatar(1L, file);
-        simulateCompletion(TransactionSynchronization.STATUS_UNKNOWN);
-
-        // VERIFY
-        // Sem saber se o commit valeu, manter os arquivos é mais seguro: um arquivo
-        // órfão é menos grave que um banco apontando para um arquivo apagado.
-        verify(fileStorageService, never()).deleteFile(any());
-    }
-
-    @Test
-    @DisplayName("uploadAvatar: se apagar o arquivo antigo falhar, o erro não chega ao cliente")
-    void uploadAvatar_whenDeletingPreviousFileFails_doesNotPropagateException() {
-
-        // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar("antigo.png");
-        MockMultipartFile file = pngFile();
-
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(fileStorageService.storeFile(
-                file, FileStorageService.IMAGE_EXTENSIONS, MAX_AVATAR_BYTES))
-                .thenReturn("novo.png");
-        when(repository.save(entity)).thenReturn(entity);
-        when(mapper.mapEntityToDto(entity)).thenReturn(input.mockDTO(1));
-        doThrow(new FileStorageException("falha ao excluir", new IOException("disco")))
-                .when(fileStorageService).deleteFile("antigo.png");
-
-        // ACT
-        service.uploadAvatar(1L, file);
-
-        // ASSERT
-        // O upload já foi confirmado no banco; um erro de limpeza só vira log (warn).
-        assertDoesNotThrow(this::simulateCommit);
-        assertEquals("novo.png", entity.getAvatar());
-    }
-
-    @Test
-    @DisplayName("uploadAvatar: quando a pessoa não existe, lança exceção sem gravar nenhum arquivo")
-    void uploadAvatar_whenPersonDoesNotExist_throwsAndDoesNotStoreFile() {
-
-        // ARRANGE
-        when(repository.findById(1L)).thenReturn(Optional.empty());
-        MockMultipartFile file = pngFile();
+        MockMultipartFile emptyFile = new MockMultipartFile(
+                "file", "pessoas.csv", "text/csv", new byte[0]);
 
         // ACT + ASSERT
-        assertThrows(ResourceNotFoundException.class, () -> service.uploadAvatar(1L, file));
+        assertThrows(InvalidFileContentException.class, () -> service.massCreation(emptyFile));
 
         // VERIFY
-        // A busca vem ANTES de gravar: pessoa inexistente não deixa arquivo órfão.
-        verifyNoInteractions(fileStorageService);
-        verify(repository, never()).save(any());
+        verifyNoInteractions(fileImporterFactory, repository, mapper);
     }
 
     @Test
-    @DisplayName("uploadAvatar: arquivo inválido lança exceção, não altera a pessoa e não registra limpeza")
-    void uploadAvatar_whenFileIsInvalid_throwsAndDoesNotSave() {
+    @DisplayName("massCreation: arquivo sem nome lança UnsupportedFileFormatException")
+    void massCreation_whenFileNameIsNull_throwsUnsupportedFileFormatException() {
 
         // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar("antigo.png");
-        MockMultipartFile file = pngFile();
-
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(fileStorageService.storeFile(
-                file, FileStorageService.IMAGE_EXTENSIONS, MAX_AVATAR_BYTES))
-                .thenThrow(new InvalidFileException("Arquivo inválido."));
+        // O MockMultipartFile troca nome nulo por "", então aqui usamos um mock do
+        // Mockito para conseguir devolver null de verdade.
+        MultipartFile file = mock(MultipartFile.class);
+        when(file.isEmpty()).thenReturn(false);
+        when(file.getOriginalFilename()).thenReturn(null);
 
         // ACT + ASSERT
-        assertThrows(InvalidFileException.class, () -> service.uploadAvatar(1L, file));
+        assertThrows(UnsupportedFileFormatException.class, () -> service.massCreation(file));
 
         // VERIFY
-        assertEquals("antigo.png", entity.getAvatar());
-        verify(repository, never()).save(any());
-        assertTrue(TransactionSynchronizationManager.getSynchronizations().isEmpty());
+        verifyNoInteractions(fileImporterFactory, repository);
     }
-
-    // ========================================================================
-    // getAvatar
-    // ========================================================================
 
     @Test
-    @DisplayName("getAvatar: pessoa com avatar -> devolve o Resource do FileStorageService")
-    void getAvatar_whenPersonHasAvatar_returnsResourceFromStorage() {
+    @DisplayName("massCreation: e-mail já cadastrado lança ResourceConflictException e não salva nada")
+    void massCreation_whenEmailAlreadyExists_throwsConflictAndDoesNotSave() throws IOException {
 
         // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar("foto.png");
-        Resource resource = new ByteArrayResource(new byte[]{1, 2, 3});
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "pessoas.csv", "text/csv", "conteudo".getBytes());
+        PersonDTOV2 importedDto = input.mockDTO(1);
 
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(fileStorageService.loadFileAsResource("foto.png")).thenReturn(resource);
-
-        // ACT
-        Resource result = service.getAvatar(1L);
-
-        // ASSERT
-        assertSame(resource, result);
-    }
-
-    // Um teste só para três valores: null, "" e " " (só espaços) significam "sem avatar".
-    @ParameterizedTest(name = "getAvatar: avatar [{0}] -> lança ResourceNotFoundException")
-    @NullAndEmptySource
-    @ValueSource(strings = {" "})
-    void getAvatar_whenPersonHasNoAvatar_throwsResourceNotFoundException(String avatar) {
-
-        // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar(avatar);
-
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
+        when(fileImporterFactory.getFileImporter("pessoas.csv")).thenReturn(fileImporter);
+        when(fileImporter.importFile(any())).thenReturn(List.of(importedDto));
+        when(repository.existsByEmail(importedDto.getEmail())).thenReturn(true);
 
         // ACT + ASSERT
-        assertThrows(ResourceNotFoundException.class, () -> service.getAvatar(1L));
+        assertThrows(ResourceConflictException.class, () -> service.massCreation(file));
 
         // VERIFY
-        verifyNoInteractions(fileStorageService);
+        verify(repository, never()).saveAll(any());
     }
 
     @Test
-    @DisplayName("getAvatar: quando a pessoa não existe, lança ResourceNotFoundException")
-    void getAvatar_whenPersonDoesNotExist_throwsResourceNotFoundException() {
+    @DisplayName("massCreation: CPF já cadastrado lança ResourceConflictException e não salva nada")
+    void massCreation_whenCpfAlreadyExists_throwsConflictAndDoesNotSave() throws IOException {
 
         // ARRANGE
-        when(repository.findById(1L)).thenReturn(Optional.empty());
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "pessoas.csv", "text/csv", "conteudo".getBytes());
+        PersonDTOV2 importedDto = input.mockDTO(1);
+
+        when(fileImporterFactory.getFileImporter("pessoas.csv")).thenReturn(fileImporter);
+        when(fileImporter.importFile(any())).thenReturn(List.of(importedDto));
+        when(repository.existsByEmail(importedDto.getEmail())).thenReturn(false);
+        when(repository.existsByCpf(importedDto.getCpf())).thenReturn(true);
 
         // ACT + ASSERT
-        assertThrows(ResourceNotFoundException.class, () -> service.getAvatar(1L));
+        assertThrows(ResourceConflictException.class, () -> service.massCreation(file));
 
         // VERIFY
-        verifyNoInteractions(fileStorageService);
-    }
-
-    // ========================================================================
-    // deleteAvatar
-    // ========================================================================
-
-    @Test
-    @DisplayName("deleteAvatar: limpa a chave, salva e só apaga o arquivo DEPOIS do commit")
-    void deleteAvatar_whenPersonHasAvatar_clearsKeyAndDeletesFileAfterCommit() {
-
-        // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar("foto.png");
-        PersonDTOV2 responseDto = input.mockDTO(1);
-
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(repository.save(entity)).thenReturn(entity);
-        when(mapper.mapEntityToDto(entity)).thenReturn(responseDto);
-
-        // ACT
-        PersonDTOV2 result = service.deleteAvatar(1L);
-
-        // ASSERT
-        assertSame(responseDto, result);
-        assertNull(entity.getAvatar());
-
-        // VERIFY - antes do commit o arquivo continua no disco
-        verify(fileStorageService, never()).deleteFile(any());
-
-        simulateCommit();
-
-        // VERIFY - depois do commit o arquivo é removido
-        verify(fileStorageService).deleteFile("foto.png");
+        verify(repository, never()).saveAll(any());
     }
 
     @Test
-    @DisplayName("deleteAvatar: pessoa sem avatar -> nada é apagado do disco")
-    void deleteAvatar_whenPersonHasNoAvatar_doesNotTouchStorage() {
+    @DisplayName("massCreation: falha de leitura (IOException) vira UncheckedIOException e não salva nada")
+    void massCreation_whenImporterThrowsIOException_throwsUncheckedIOException() throws IOException {
 
         // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar(null);
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "pessoas.csv", "text/csv", "conteudo".getBytes());
 
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(repository.save(entity)).thenReturn(entity);
-        when(mapper.mapEntityToDto(entity)).thenReturn(input.mockDTO(1));
-
-        // ACT
-        service.deleteAvatar(1L);
-        simulateCommit();
-
-        // ASSERT / VERIFY
-        assertNull(entity.getAvatar());
-        verifyNoInteractions(fileStorageService);
-    }
-
-    @Test
-    @DisplayName("deleteAvatar: com rollback o arquivo é mantido")
-    void deleteAvatar_whenTransactionRollsBack_keepsFile() {
-
-        // ARRANGE
-        Person entity = input.mockEntity(1);
-        entity.setAvatar("foto.png");
-
-        when(repository.findById(1L)).thenReturn(Optional.of(entity));
-        when(repository.save(entity)).thenReturn(entity);
-        when(mapper.mapEntityToDto(entity)).thenReturn(input.mockDTO(1));
-
-        // ACT
-        service.deleteAvatar(1L);
-        simulateCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
-
-        // VERIFY
-        // O banco voltou a apontar para "foto.png", então o arquivo precisa continuar lá.
-        verify(fileStorageService, never()).deleteFile(any());
-    }
-
-    @Test
-    @DisplayName("deleteAvatar: quando a pessoa não existe, lança exceção e não salva nada")
-    void deleteAvatar_whenPersonDoesNotExist_throwsAndDoesNotSave() {
-
-        // ARRANGE
-        when(repository.findById(1L)).thenReturn(Optional.empty());
+        when(fileImporterFactory.getFileImporter("pessoas.csv")).thenReturn(fileImporter);
+        when(fileImporter.importFile(any())).thenThrow(new IOException("falha de leitura"));
 
         // ACT + ASSERT
-        assertThrows(ResourceNotFoundException.class, () -> service.deleteAvatar(1L));
+        // Falha de leitura é problema do servidor (500), não do arquivo do usuário.
+        assertThrows(UncheckedIOException.class, () -> service.massCreation(file));
 
         // VERIFY
-        verify(repository, never()).save(any());
-        verifyNoInteractions(fileStorageService, mapper);
+        verify(repository, never()).saveAll(any());
     }
 }
 

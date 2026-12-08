@@ -6,6 +6,7 @@ import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonDTOV2;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonInsertDTOV2;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonPatchDTOV2;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonUpdateDTOV2;
+import com.dinisjovete.restwithspringbootjava.services.person.v2.PersonAvatarServiceV2;
 import com.dinisjovete.restwithspringbootjava.services.person.v2.PersonServiceV2;
 import jakarta.validation.Valid;
 import org.springdoc.core.annotations.ParameterObject;
@@ -20,6 +21,8 @@ import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
+
 
 /*
  * ============================================================================
@@ -32,7 +35,8 @@ import org.springframework.web.multipart.MultipartFile;
  * delega ao Service e devolve a resposta com o status HTTP correto e os links
  * HATEOAS.
  *
- * O Controller NÃO contém regra de negócio: ela mora no PersonServiceV2.
+ * O Controller NÃO contém regra de negócio: ela mora nos services
+ * (PersonServiceV2 para o cadastro e PersonAvatarServiceV2 para o avatar).
  *
  * A documentação Swagger NÃO mora aqui: ela fica na interface
  * PersonControllerDocsV2, que esta classe implementa (inclusive o @Tag).
@@ -62,6 +66,7 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
     // construção do objeto, tornando a classe mais segura e imutável.
     // =========================================================================
     private final PersonServiceV2 service;
+    private final PersonAvatarServiceV2 avatarService; // serviço específico para lidar com o avatar da pessoa
     private final PersonHateoasAssemblerV2 assemblerV2; // adiciona os links HATEOAS aos DTOs
     private final PagedResourcesAssembler<PersonDTOV2> pagedAssembler; // monta o PagedModel com os links de paginação
 
@@ -73,10 +78,12 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
     // =========================================================================
     public PersonControllerV2(
             PersonServiceV2 personService,
+            PersonAvatarServiceV2 personAvatarService,
             PersonHateoasAssemblerV2 personHateoasAssembler,
             PagedResourcesAssembler<PersonDTOV2> pagedAssembler
     ) {
         this.service = personService;
+        this.avatarService = personAvatarService;
         this.assemblerV2 = personHateoasAssembler;
         this.pagedAssembler = pagedAssembler;
     }
@@ -263,7 +270,7 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
      *      400 Bad Request  parâmetros inválidos (ex.: sort por um campo que não existe)
      * ============================================================================
      */
-// @Override: implementa findAll(Pageable) de PersonControllerDocsV2.
+    // @Override: implementa findAll(Pageable) de PersonControllerDocsV2.
     @Override
     @GetMapping(
             value = "",
@@ -546,7 +553,7 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
      * Recebe uma imagem em multipart/form-data. O endpoint cria o avatar se a
      * pessoa ainda não tiver um e substitui o arquivo associado quando já existir.
      *
-     * O Controller delega a operação ao PersonServiceV2 e adiciona os links
+     * O Controller delega a operação ao PersonAvatarServiceV2 e adiciona os links
      * HATEOAS ao DTO retornado.
      *
      * CABEÇALHOS:
@@ -594,7 +601,7 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
             @PathVariable("id") Long id,
             @RequestParam("file") MultipartFile file
     ) {
-        PersonDTOV2 updatedPerson = service.uploadAvatar(id, file);
+        PersonDTOV2 updatedPerson = avatarService.uploadAvatar(id, file);
         return assemblerV2.addLinks(updatedPerson);
     }
 
@@ -646,7 +653,7 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
     public ResponseEntity<Resource> getAvatar(
             @PathVariable("id") Long id
     ) {
-        Resource resource = service.getAvatar(id);
+        Resource resource = avatarService.getAvatar(id);
 
         MediaType contentType = MediaTypeFactory.getMediaType(resource)
                 .orElse(MediaType.APPLICATION_OCTET_STREAM);
@@ -675,7 +682,7 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
      *
      * Remove o avatar da pessoa. A referência ao arquivo é removida do banco, e
      * o arquivo é excluído do disco após o commit, conforme a lógica do
-     * PersonServiceV2.
+     * PersonAvatarServiceV2.
      *
      * Se a pessoa não tiver avatar, nenhuma alteração é feita e a resposta também
      * é 204 No Content.
@@ -686,12 +693,74 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
      *      404 Not Found   pessoa inexistente
      * ============================================================================
      */
-// @Override: implementa deleteAvatar(Long) de PersonControllerDocsV2.
+    // @Override: implementa deleteAvatar(Long) de PersonControllerDocsV2.
     @Override
     @DeleteMapping(value = "/{id}/avatar")
     public ResponseEntity<Void> deleteAvatar(@PathVariable("id") Long id) {
-        service.deleteAvatar(id);
+        avatarService.deleteAvatar(id);
         return ResponseEntity.noContent().build(); // 204, sem conteúdo no corpo
+    }
+
+    /*
+     * ============================================================================
+     * POST /person/v2/massCreation  ->  IMPORTAR PESSOAS EM MASSA (CSV ou XLSX)
+     * ============================================================================
+     *
+     *      POST http://localhost:8080/person/v2/massCreation
+     *
+     * Recebe um arquivo CSV ou XLSX em multipart/form-data e cria uma pessoa para
+     * cada linha de dados. O Controller só repassa o arquivo ao Service e adiciona
+     * os links HATEOAS aos DTOs retornados.
+     *
+     * Quem escolhe o formato é a extensão do arquivo (.csv ou .xlsx). As colunas
+     * obrigatórias e as conversões (ID, data, perfil) estão em PersonImportSupport.
+     *
+     * A importação é "tudo ou nada": se uma linha for inválida, nenhuma pessoa é
+     * salva e o erro informa a linha (ou o registro) e a coluna com problema.
+     *
+     * Exemplo no Postman:
+     *      Método: POST
+     *      URL: http://localhost:8080/person/v2/massCreation
+     *      Body > form-data
+     *      Key: file
+     *      Type: File
+     *      Value: selecione o arquivo .csv ou .xlsx
+     *      Headers > Accept: application/json
+     *
+     * Respostas:
+     *
+     *      201 Created                 pessoas criadas (corpo: lista de PersonDTOV2 com links)
+     *      400 Bad Request             arquivo vazio, extensão, cabeçalho ou conteúdo inválido
+     *      409 Conflict                e-mail ou CPF já cadastrado
+     *      415 Unsupported Media Type  Content-Type diferente de multipart/form-data
+     * ============================================================================
+     */
+    // @Override: implementa massCreation(MultipartFile) de PersonControllerDocsV2.
+    @Override
+    @PostMapping(
+            value = "/massCreation",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
+            produces = {
+                    MediaType.APPLICATION_JSON_VALUE,
+                    MediaType.APPLICATION_XML_VALUE,
+                    CustomMediaType.APPLICATION_YAML_VALUE
+            }
+    )
+    public ResponseEntity<List<PersonDTOV2>> massCreation(
+            @RequestParam("file") MultipartFile file
+    ) {
+        // 1º Passo: o Service valida o arquivo, importa as linhas e salva as pessoas.
+        List<PersonDTOV2> createdPeople = service.massCreation(file);
+
+        // 2º Passo: adiciona os links HATEOAS (ex.: "self") em cada pessoa criada.
+        List<PersonDTOV2> body = createdPeople.stream()
+                .map(assemblerV2::addLinks)
+                .toList();
+
+        // 3º Passo: devolve 201 Created com a lista das pessoas criadas.
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(body);
     }
 }
 
@@ -699,15 +768,15 @@ public class PersonControllerV2 implements PersonControllerDocsV2 { // documenta
 // YAML da documentação: http://localhost:8080/v3/api-docs.yaml
 
 /*
-Modelo de criação
+Modelo de criação (POST /person/v2)
 {
   "firstName": "Domingos",
   "lastName": "Jovete",
   "birthDate": "28/06/1971",
   "cpf": "99988877766",
   "phone": "+1 512 99999-9999",
-  "email": "beckymel27@gmail.com",
-  "password": "Ag123456@",
+  "email": "domingos.jovete@email.com",
+  "password": "123456",
   "address": "Texas - EUA",
   "gender": "Male",
   "role": "CLIENT"

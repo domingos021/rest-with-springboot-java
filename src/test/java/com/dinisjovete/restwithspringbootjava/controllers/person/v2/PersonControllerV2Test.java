@@ -4,8 +4,12 @@ import com.dinisjovete.restwithspringbootjava.config.hateoas.person.v2.PersonHat
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonDTOV2;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonInsertDTOV2;
 import com.dinisjovete.restwithspringbootjava.data.dto.person.v2.PersonUpdateDTOV2;
+import com.dinisjovete.restwithspringbootjava.exception.ResourceConflictException;
+import com.dinisjovete.restwithspringbootjava.exception.excel_csv.InvalidFileContentException;
+import com.dinisjovete.restwithspringbootjava.exception.excel_csv.UnsupportedFileFormatException;
 import com.dinisjovete.restwithspringbootjava.exception.project_exception.ResourceNotFoundException;
 import com.dinisjovete.restwithspringbootjava.mocks.v2.MockPersonV2;
+import com.dinisjovete.restwithspringbootjava.services.person.v2.PersonAvatarServiceV2;
 import com.dinisjovete.restwithspringbootjava.services.person.v2.PersonServiceV2;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,8 +27,10 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -42,6 +48,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -73,6 +80,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *                                         |          +----> PersonHateoasAssemblerV2 (real)
  *                                         v
  *                                    PersonServiceV2         <- MOCK (@MockitoBean)
+ *
+ * O controller também recebe o PersonAvatarServiceV2 no construtor. Ele é mock
+ * (@MockitoBean) só para o contexto subir: os endpoints de avatar não são
+ * exercitados neste arquivo.
  *
  *
  * POR QUE @WebMvcTest E NÃO @SpringBootTest
@@ -163,6 +174,15 @@ class PersonControllerV2Test {
      */
     @MockitoBean
     private PersonServiceV2 service;
+
+    /*
+     * Mock do serviço de avatar. O controller o exige no construtor: sem um bean
+     * deste tipo no contexto, o Spring não consegue criar o PersonControllerV2 e
+     * TODOS os testes desta classe falham com NoSuchBeanDefinitionException.
+     * Os endpoints de avatar (PUT/GET/DELETE /{id}/avatar) não são testados aqui.
+     */
+    @MockitoBean
+    private PersonAvatarServiceV2 avatarService;
 
     /* Fábrica de dados fictícios (a mesma usada no teste de service). */
     private MockPersonV2 input;
@@ -617,6 +637,148 @@ class PersonControllerV2Test {
         mockMvc.perform(delete(BASE_URL + "/{id}", "abc"))
                 .andDo(print()) // <-- imprime no console
                 .andExpect(status().isBadRequest());
+
+        // VERIFY
+        verifyNoInteractions(service);
+    }
+
+    // ========================================================================
+    // POST /person/v2/massCreation  ->  massCreation
+    // ========================================================================
+
+    @Test
+    @DisplayName("POST /massCreation: com arquivo válido, responde 201 com a lista criada, links self e sem senha")
+    void massCreation_whenFileIsValid_returns201WithCreatedList() throws Exception {
+
+        // ARRANGE
+        // MockMultipartFile simula o arquivo enviado em multipart/form-data. O nome
+        // do campo ("file") precisa ser igual ao do @RequestParam("file") do controller.
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "pessoas.csv", "text/csv", "conteudo".getBytes());
+
+        when(service.massCreation(any(MultipartFile.class)))
+                .thenReturn(List.of(input.mockDTO(1), input.mockDTO(2)));
+
+        // ACT + ASSERT
+        // A resposta é uma LISTA (não uma página), então o JSON começa em "$[0]".
+        // multipart(...) monta uma requisição POST multipart/form-data.
+        mockMvc.perform(multipart(BASE_URL + "/massCreation")
+                        .file(file)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andDo(print()) // <-- imprime no console
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].ID_usuário").value(1))
+                .andExpect(jsonPath("$[0].links[0].rel").value("self"))
+                .andExpect(jsonPath("$[0].links[0].href", endsWith(BASE_URL + "/1")))
+                .andExpect(jsonPath("$[1].ID_usuário").value(2))
+                .andExpect(jsonPath("$[1].links[0].rel").value("self"))
+                .andExpect(jsonPath("$[1].links[0].href", endsWith(BASE_URL + "/2")))
+                .andExpect(jsonPath("$[0].password").doesNotExist());
+
+        // VERIFY
+        // Confere que o arquivo enviado chegou ao Service com o nome original: é por
+        // ele que o Service escolhe entre CSV e XLSX.
+        ArgumentCaptor<MultipartFile> captor = ArgumentCaptor.forClass(MultipartFile.class);
+        verify(service).massCreation(captor.capture());
+        assertEquals("pessoas.csv", captor.getValue().getOriginalFilename());
+        verifyNoMoreInteractions(service);
+    }
+
+    @Test
+    @DisplayName("POST /massCreation: quando o conteúdo do arquivo é inválido, responde 400 sem vazar detalhes internos")
+    void massCreation_whenFileContentIsInvalid_returns400() throws Exception {
+
+        // ARRANGE
+        // O Service lança a exceção de conteúdo inválido; o ControllerAdvice a
+        // converte em 400.
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "pessoas.csv", "text/csv", "conteudo".getBytes());
+
+        when(service.massCreation(any(MultipartFile.class)))
+                .thenThrow(new InvalidFileContentException("Arquivo vazio!"));
+
+        // ACT + ASSERT
+        mockMvc.perform(multipart(BASE_URL + "/massCreation")
+                        .file(file)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andDo(print()) // <-- imprime no console
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(not(containsString("com.dinisjovete"))));
+    }
+
+    @Test
+    @DisplayName("POST /massCreation: quando e-mail ou CPF já existe, responde 409")
+    void massCreation_whenPersonAlreadyExists_returns409() throws Exception {
+
+        // ARRANGE
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "pessoas.csv", "text/csv", "conteudo".getBytes());
+
+        when(service.massCreation(any(MultipartFile.class)))
+                .thenThrow(new ResourceConflictException("E-mail já cadastrado: a@a.com"));
+
+        // ACT + ASSERT
+        mockMvc.perform(multipart(BASE_URL + "/massCreation")
+                        .file(file)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andDo(print()) // <-- imprime no console
+                .andExpect(status().isConflict())
+                .andExpect(content().string(not(containsString("com.dinisjovete"))));
+    }
+
+    @Test
+    @DisplayName("POST /massCreation: quando a extensão do arquivo não é suportada, responde 400")
+    void massCreation_whenFileFormatIsNotSupported_returns400() throws Exception {
+
+        // ARRANGE
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "pessoas.txt", "text/plain", "conteudo".getBytes());
+
+        when(service.massCreation(any(MultipartFile.class)))
+                .thenThrow(new UnsupportedFileFormatException("Formato não suportado: pessoas.txt"));
+
+        // ACT + ASSERT
+        // O ControllerAdvice mapeia UnsupportedFileFormatException para 400:
+        // a extensão enviada é um dado inválido da requisição.
+        mockMvc.perform(multipart(BASE_URL + "/massCreation")
+                        .file(file)
+                        .accept(MediaType.APPLICATION_JSON))
+                .andDo(print()) // <-- imprime no console
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("POST /massCreation: sem o campo 'file', responde 400 e não aciona o Service")
+    void massCreation_whenFilePartIsMissing_returns400AndDoesNotCallService() throws Exception {
+
+        // ACT + ASSERT
+        // A requisição é multipart, mas não traz a parte "file" exigida pelo
+        // @RequestParam: o Spring recusa antes do método do controller ser chamado.
+        //
+        // Se este teste receber 500 em vez de 400, o seu ControllerAdvice está
+        // capturando exceções demais (um handler genérico para Exception).
+        mockMvc.perform(multipart(BASE_URL + "/massCreation")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andDo(print()) // <-- imprime no console
+                .andExpect(status().isBadRequest());
+
+        // VERIFY
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    @DisplayName("POST /massCreation: com Content-Type diferente de multipart/form-data, responde 415")
+    void massCreation_whenContentTypeIsNotMultipart_returns415() throws Exception {
+
+        // ACT + ASSERT
+        // O endpoint só consome multipart/form-data. Mandar JSON não é atendível.
+        mockMvc.perform(post(BASE_URL + "/massCreation")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andDo(print()) // <-- imprime no console
+                .andExpect(status().isUnsupportedMediaType());
 
         // VERIFY
         verifyNoInteractions(service);

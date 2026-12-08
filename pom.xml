@@ -30,6 +30,12 @@
         <mapstruct.version>1.5.5.Final</mapstruct.version>
         <springdocswagger.version>2.7.0</springdocswagger.version>
 
+        <!-- IMPORTAÇÃO/EXPORTAÇÃO DE PLANILHAS: versões do Apache POI (Excel) e do Apache Commons CSV (CSV).
+             O Spring Boot NÃO gerencia essas versões, por isso precisam ser declaradas aqui.
+             Confira as mais recentes em https://mvnrepository.com -->
+        <poi.version>5.4.1</poi.version>
+        <commons-csv.version>1.14.1</commons-csv.version>
+
         <!-- BYTE BUDDY: O Spring Boot 3.4.0 traz uma versão do Byte Buddy que só suporta até o Java 24.
              O Mockito usa o Byte Buddy para criar mocks (ex.: @MockitoBean em testes de controller),
              então rodar os testes na JDK 25 derrubava o contexto com
@@ -69,6 +75,18 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-hateoas</artifactId>
+        </dependency>
+
+        <!-- =========================================================================
+             SPRING BOOT MAIL
+             =========================================================================
+             Adiciona suporte ao envio de e-mails pela aplicação, usando JavaMailSender
+             e as configurações SMTP definidas no projeto.
+        ============================================================================= -->
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-mail</artifactId>
         </dependency>
 
 
@@ -179,6 +197,34 @@
             <groupId>org.mapstruct</groupId>
             <artifactId>mapstruct</artifactId>
             <version>${mapstruct.version}</version>
+        </dependency>
+
+        <!-- APACHE POI (OOXML): Biblioteca para ler e gravar planilhas Excel (.xlsx e .xls) em Java.
+
+                O QUE ELA FAZ NA PRÁTICA:
+                - Importação: lê arquivos enviados pelo usuário (Workbook, Sheet, Row, Cell) via WorkbookFactory.
+                - Exportação: gera planilhas com estilos, datas e números reais (XSSFWorkbook / SXSSFWorkbook para arquivos grandes).
+                - Já traz por transitividade as bibliotecas necessárias (poi, xmlbeans, commons-compress, log4j-api),
+                  portanto NÃO declare essas bibliotecas manualmente para evitar conflitos de versão. -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>${poi.version}</version>
+        </dependency>
+
+        <!-- APACHE COMMONS CSV: Biblioteca da Apache para ler e gravar arquivos CSV (texto separado por vírgula ou ponto e vírgula).
+
+                O QUE ELA FAZ NA PRÁTICA:
+                - Importação: CSVParser (com CSVFormat) lê o arquivo registro a registro (CSVRecord), tratando aspas,
+                  separadores e quebras de linha dentro dos campos.
+                - Exportação: CSVPrinter grava os registros com o separador e o escape corretos.
+                - Formatos prontos: CSVFormat.DEFAULT, EXCEL, RFC4180, TDF, que podem ser ajustados com o builder
+                  (ex.: setDelimiter(';') para o padrão do Excel em português).
+                - Leve: praticamente não traz dependências transitivas. -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-csv</artifactId>
+            <version>${commons-csv.version}</version>
         </dependency>
 
         <!-- DEVTOOLS: Fornece o recurso de reinicialização automática (LiveReload / Restart) do servidor em ambiente de desenvolvimento ao alterar o código -->
