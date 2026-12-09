@@ -51,7 +51,14 @@ public class EmailSender {
         this.from = from;
     }
 
-    // Cria um novo e-mail, isolado dos demais.
+    /**
+     * Cria um novo objeto Envio, independente dos demais.
+     *
+     * O método não recebe os dados do e-mail. Ele retorna um Envio vazio,
+     * que o service configura depois, passando destinatário, assunto e mensagem
+     * pelos métodos to(), withSubject() e withMessage(). Por fim, send()
+     * realiza o envio.
+     */
     public Envio novoEmail() {
         return new Envio();
     }

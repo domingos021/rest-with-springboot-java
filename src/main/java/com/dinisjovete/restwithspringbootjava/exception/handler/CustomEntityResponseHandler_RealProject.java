@@ -23,6 +23,8 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.util.Date;
+import org.springframework.validation.ObjectError;
+import java.util.stream.Collectors;
 
 /**
  * Centraliza o tratamento de exceções lançadas durante as requisições
@@ -89,15 +91,16 @@ public class CustomEntityResponseHandler_RealProject
             HttpStatusCode status,
             WebRequest request) {
 
-        StringBuilder errors = new StringBuilder();
-        ex.getBindingResult().getAllErrors().forEach(error -> {
-            String errorMessage = error.getDefaultMessage();
-            errors.append(errorMessage).append("; ");
-        });
+        // Junta as mensagens de todos os erros de validação em um único texto,
+        // separadas por "; " (o separador só aparece ENTRE as mensagens, nunca no final).
+        // Ex.: "O destinatário é obrigatório.; O assunto deve ter no máximo 200 caracteres."
+        String errors = ex.getBindingResult().getAllErrors().stream()
+                .map(ObjectError::getDefaultMessage)
+                .collect(Collectors.joining("; "));
 
         ExceptionResponse response = new ExceptionResponse(
                 new Date(),
-                errors.toString().trim(),
+                errors,
                 request.getDescription(false));
 
         return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);

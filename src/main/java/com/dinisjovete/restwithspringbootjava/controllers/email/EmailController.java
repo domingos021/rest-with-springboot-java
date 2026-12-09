@@ -1,19 +1,17 @@
 package com.dinisjovete.restwithspringbootjava.controllers.email;
 
 import com.dinisjovete.restwithspringbootjava.config.mediatypes.CustomMediaType;
+import com.dinisjovete.restwithspringbootjava.data.dto.email.EmailAttachmentRequestDTO;
 import com.dinisjovete.restwithspringbootjava.data.dto.email.EmailRequestDTO;
 import com.dinisjovete.restwithspringbootjava.data.dto.email.EmailResponseDTO;
 import com.dinisjovete.restwithspringbootjava.services.email.EmailService;
 import jakarta.validation.Valid;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Endpoints de envio de e-mail.
@@ -29,10 +27,10 @@ public class EmailController implements EmailControllerDocs {
     /** Caminho base dos endpoints. */
     static final String BASE_PATH = "/email/v1";
 
-    private final EmailService emailService;
+    private final EmailService service;
 
-    public EmailController(EmailService emailService) {
-        this.emailService = emailService;
+    public EmailController(EmailService service) {
+        this.service = service;
     }
 
     // ---------------------------------------------------------------------
@@ -43,12 +41,12 @@ public class EmailController implements EmailControllerDocs {
     /*
      * Requisição:
      * {
-     *     "to": "ana@exemplo.com,joao@exemplo.com",
+     *     "to": "ana@exemplo.com",
      *     "subject": "Teste",
      *     "message": "Olá!"
      * }
      *
-     * "to" aceita um destinatário ou vários separados por vírgula.
+     * "to" aceita um destinatário.
      * "subject" e "message" são opcionais.
      *
      * Resposta (200):
@@ -63,10 +61,18 @@ public class EmailController implements EmailControllerDocs {
                     MediaType.APPLICATION_JSON_VALUE,
                     MediaType.APPLICATION_XML_VALUE,
                     CustomMediaType.APPLICATION_YAML_VALUE
-            })
-    public EmailResponseDTO sendEmail(@Valid @RequestBody EmailRequestDTO request) {
-        emailService.enviarSimples(request.to(), request.subject(), request.message());
-        return new EmailResponseDTO("E-mail enviado.");
+            }
+    )
+    public EmailResponseDTO sendEmail(
+            @Valid @RequestBody EmailRequestDTO request
+    ) {
+        service.enviarSimples(
+                request.to(),
+                request.subject(),
+                request.message()
+        );
+
+        return new EmailResponseDTO("E-mail enviado com sucesso.");
     }
 
     // ---------------------------------------------------------------------
@@ -99,19 +105,18 @@ public class EmailController implements EmailControllerDocs {
                     MediaType.APPLICATION_JSON_VALUE,
                     MediaType.APPLICATION_XML_VALUE,
                     CustomMediaType.APPLICATION_YAML_VALUE
-            })
+            }
+    )
     public EmailResponseDTO sendEmailWithAttachment(
-            @RequestParam("to") String to,
-            @RequestParam(value = "subject", required = false) String subject,
-            @RequestParam(value = "message", required = false) String message,
-            @RequestParam("file") MultipartFile file
+            @Valid @ModelAttribute EmailAttachmentRequestDTO request
     ) {
-        // O parâmetro pode chegar presente, mas em branco.
-        if (to.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O destinatário é obrigatório.");
-        }
+        service.enviarComAnexo(
+                request.to(),
+                request.subject(),
+                request.message(),
+                request.file()
+        );
 
-        emailService.enviarComAnexo(to, subject, message, file);
         return new EmailResponseDTO("E-mail com anexo enviado.");
     }
 }
@@ -135,7 +140,7 @@ public class EmailController implements EmailControllerDocs {
  * }
  *
  * Campos:
- * - to      : obrigatório; vários destinatários separados por vírgula
+ * - to      : obrigatório; um destinatário
  * - subject : opcional (padrão: email.subject)
  * - message : opcional (padrão: email.message)
  *
@@ -145,10 +150,9 @@ public class EmailController implements EmailControllerDocs {
  * }
  *
  * Erros:
- * - 400: destinatário ausente ou em branco
- * - 500: falha no envio (inclui endereço mal formatado)
+ * - 400: destinatário ausente, em branco ou mal formatado
+ * - 500: falha no envio
  */
-
 
 
 // ---------------------------------------------------------------------
@@ -177,7 +181,31 @@ public class EmailController implements EmailControllerDocs {
  * }
  *
  * Erros:
- * - 400: campo ausente, destinatário em branco ou arquivo inválido
+ * - 400: campo ausente, destinatário inválido ou arquivo inválido
  * - 413: arquivo acima do limite multipart
  * - 500: falha ao armazenar o arquivo ou ao enviar o e-mail
+ */
+
+/*
+ * ============================================================================
+ * PENDÊNCIAS DO MÓDULO DE E-MAIL
+ * ============================================================================
+ * Situação atual: envio simples e com anexo funcionando (testado no Postman).
+ *
+ * ANTES DE PUBLICAR
+ * [ ] Exigir autenticação nas rotas /email/**
+ * [ ] Limitar a quantidade de envios por usuário (rate limit)
+ *
+ * RECOMENDADO
+ * [ ] Responder 400 (e não 500) para erros de validação do destinatário
+ * [ ] Definir um limite de tamanho próprio para o anexo
+ *     (o multipart global é 200 MB; o Gmail aceita cerca de 25 MB)
+ * [ ] Criar testes automatizados do EmailService e do EmailController
+ * [ ] Conferir os erros 400: destinatário vazio e arquivo não permitido
+ *
+ * OPCIONAL
+ * [ ] Adicionar o grupo /email/** no OpenApiConfig (Swagger)
+ * [ ] Enviar em segundo plano (@Async), revendo a limpeza do anexo e os erros
+ * [ ] Registrar histórico de envios no banco (ex.: EmailLog)
+ * ============================================================================
  */

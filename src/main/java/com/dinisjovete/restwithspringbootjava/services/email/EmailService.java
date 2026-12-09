@@ -73,6 +73,14 @@ public class EmailService {
      */
     public void enviarSimples(String to, String subject, String message) {
         try {
+            /*
+             * Aciona o método novoEmail() da classe EmailSender, que cria e retorna um objeto Envio.
+             * Esse objeto permite chamar os métodos to(), withSubject(), withMessage() e send().
+             *
+             * Ou seja, o novoEmail() retorna o objeto Envio e, com os pontos(.), o service chama
+             * os métodos desse objeto para colocar as informações do e-mail (to, subject e message).
+             * O send() é o que efetivamente envia a mensagem, usando as configurações do EmailConfig.
+             */
             emailSender.novoEmail()
                     .to(to)
                     .withSubject(subject)

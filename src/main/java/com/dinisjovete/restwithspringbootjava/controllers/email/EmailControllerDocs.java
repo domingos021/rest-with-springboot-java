@@ -1,6 +1,7 @@
 package com.dinisjovete.restwithspringbootjava.controllers.email;
 
 import com.dinisjovete.restwithspringbootjava.config.mediatypes.CustomMediaType;
+import com.dinisjovete.restwithspringbootjava.data.dto.email.EmailAttachmentRequestDTO;
 import com.dinisjovete.restwithspringbootjava.data.dto.email.EmailRequestDTO;
 import com.dinisjovete.restwithspringbootjava.data.dto.email.EmailResponseDTO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -9,7 +10,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.MediaType;
-import org.springframework.web.multipart.MultipartFile;
 
 /*
  * ============================================================================
@@ -17,7 +17,7 @@ import org.springframework.web.multipart.MultipartFile;
  * ============================================================================
  *
  * Concentra a documentação Swagger/OpenAPI do EmailController.
- * As anotações do Spring MVC (@PostMapping, @RequestBody, @RequestParam)
+ * As anotações do Spring MVC (@PostMapping, @RequestBody, @ModelAttribute)
  * ficam no Controller.
  *
  * O @Tag agrupa os endpoints em "Email endpoint".
@@ -32,7 +32,7 @@ public interface EmailControllerDocs {
     // POST /email/v1
     @Operation(
             summary = "Send an email",
-            description = "Sends a plain text email to one or more recipients separated by commas",
+            description = "Sends a plain text email to a single recipient",
             responses = {
                     @ApiResponse(
                             responseCode = "200",
@@ -75,5 +75,5 @@ public interface EmailControllerDocs {
                     @ApiResponse(responseCode = "500", description = "Failed to store the file or send the email")
             }
     )
-    EmailResponseDTO sendEmailWithAttachment(String to, String subject, String message, MultipartFile file);
+    EmailResponseDTO sendEmailWithAttachment(EmailAttachmentRequestDTO request);
 }
