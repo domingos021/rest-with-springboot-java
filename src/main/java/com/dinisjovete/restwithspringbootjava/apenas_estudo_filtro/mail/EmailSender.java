@@ -59,6 +59,14 @@ public class EmailSender {
      * pelos métodos to(), withSubject() e withMessage(). Por fim, send()
      * realiza o envio.
      */
+    /*
+        novoEmail()
+       → cria Envio
+       → configura destinatário, assunto, mensagem e anexo
+       → send()
+       → cria MimeMessage
+       → envia o e-mail
+     */
     public Envio novoEmail() {
         return new Envio();
     }
@@ -99,16 +107,70 @@ public class EmailSender {
      *           .to("ana@exemplo.com")
      *           .attach("/caminho/3f2a9c.pdf", "relatorio.pdf")
      *           .send(emailConfig);
+     *
+     *   // Destinatários em lista (vindos do EmailRequestDTO)
+     *   emailSender.novoEmail()
+     *           .to(List.of("ana@exemplo.com", "joao@exemplo.com"))
+     *           .withSubject("Teste")
+     *           .withMessage("Olá!")
+     *           .send(emailConfig);
      */
     public class Envio {
 
         private List<InternetAddress> recipients_destinatario = new ArrayList<>(); // Destinatários
-        private String subject;        // Assunto do e-mail
-        private String body;           // Corpo da mensagem
-        private File attachment;       // Arquivo a anexar (opcional)
+        private String subject;        // Assunto do e-mail  -> recebe do service
+        private String body;           // Corpo da mensagem -> recebe do service
+        private File attachment;       // Arquivo a anexar (opcional)  -> recebe do service
         private String attachmentName; // Nome que o destinatário verá no anexo (opcional)
 
-        // Construtor privado: um envio só pode ser criado por novoEmail().
+        /**
+         * Criação e preenchimento do objeto Envio
+         *
+         * O service preenche o objeto Envio.
+         *
+         * novoEmail() cria um objeto Envio vazio e o devolve ao service. Depois,
+         * o service chama to(), withSubject() e withMessage(). Cada método guarda
+         * a informação recebida dentro desse mesmo objeto.
+         *
+         * Exemplo: dentro de withSubject():
+         *
+         *     public Envio withSubject(String subject) {
+         *         this.subject = subject;
+         *         return this;
+         *     }
+         *
+         * Aqui, this.subject é o campo do objeto Envio, e subject é o valor que o
+         * service passou. O return this devolve o mesmo objeto para permitir a
+         * próxima chamada encadeada.
+         *
+         * Diagrama do fluxo:
+         *
+         *     service
+         *       |
+         *       | chama novoEmail()
+         *       v
+         *     EmailSender
+         *       |
+         *       | cria e devolve
+         *       v
+         *     Envio vazio
+         *       ^
+         *       | .to(destinatario)
+         *       | .withSubject(assunto)
+         *       | .withMessage(mensagem)
+         *       | cada método guarda o valor no mesmo objeto
+         *       |
+         *     service
+         *       |
+         *       | chama .send()
+         *       v
+         *     envio do e-mail
+         *
+         * Resumo: novoEmail() cria o objeto; o service fornece os dados; os métodos
+         * de Envio guardam esses dados no objeto.
+         *
+         * O construtor é privado: só o EmailSender.novoEmail() cria um Envio.
+         */
         private Envio() {
         }
 
@@ -117,22 +179,81 @@ public class EmailSender {
         // Retornam o próprio objeto (this) para permitir encadear chamadas.
         // -----------------------------------------------------------------
 
-        // Define os destinatários: um e-mail ou vários separados por vírgula.
-        // Lança AddressException se algum endereço for inválido.
+        /**
+         * Como funciona o método fluente to()
+         *
+         * Passo 1:
+         * O service chama EmailSender.novoEmail(). Esse método cria um novo objeto
+         * Envio vazio e o devolve ao service. O service não chama o construtor
+         * diretamente.
+         *
+         * Passo 2:
+         * Com o objeto Envio recebido, o service chama to(destinatario), passando
+         * o endereço de e-mail como argumento.
+         *
+         * Passo 3:
+         * O método to() recebe esse valor no parâmetro to. Em seguida,
+         * getRecipients(to) processa o endereço e o resultado é guardado no campo
+         * recipients_destinatario deste objeto Envio:
+         *
+         *     this.recipients_destinatario = getRecipients(to);
+         *
+         * Antes dessa chamada, recipients_destinatario estava vazio. Depois, contém
+         * os destinatários processados.
+         *
+         * Passo 4:
+         * return this devolve o mesmo objeto Envio, agora configurado com os
+         * destinatários. Isso permite ao service encadear outra chamada, como
+         * withSubject() ou withMessage().
+         *
+         * Fluxo:
+         *
+         *     service
+         *       → chama novoEmail()
+         *       → recebe um Envio vazio
+         *       → chama to(destinatario)
+         *       → Envio guarda os destinatários
+         *       → to() devolve o mesmo Envio
+         */
         public Envio to(String to) throws AddressException {
             this.recipients_destinatario = getRecipients(to);
             return this;
         }
 
-        // Define o assunto do e-mail.
+        /**
+         * Sobrecarga de to() que recebe a lista de destinatários.
+         *
+         * Usada quando os endereços vêm do EmailRequestDTO, que já validou
+         * cada item com @Email. Mesmo assim, o InternetAddress valida de novo
+         * em modo estrito (true): é a defesa interna do sender, caso algum
+         * outro service o chame sem passar pelo DTO.
+         *
+         * Cada endereço é convertido para InternetAddress e guardado em
+         * recipients_destinatario, como no to(String).
+         */
+        public Envio to(List<String> enderecos) throws AddressException {
+            List<InternetAddress> lista = new ArrayList<>();
+
+            // Lista nula vira lista vazia; o validar() acusa a falta de destinatário.
+            if (enderecos != null) {
+                for (int i = 0; i < enderecos.size(); i++) {
+                    lista.add(new InternetAddress(enderecos.get(i).strip(), true));
+                }
+            }
+
+            this.recipients_destinatario = lista;
+            return this;
+        }
+
+        // Define o assunto do e-mail. recebe os dados diretamente do service
         public Envio withSubject(String subject) {
             this.subject = subject;
             return this;
         }
 
-        // Define o corpo da mensagem.
-        public Envio withMessage(String body) {
-            this.body = body;
+        // Define o corpo da mensagem vem do service.
+        public Envio withMessage(String body_message) {
+            this.body = body_message;
             return this;
         }
 
@@ -153,17 +274,68 @@ public class EmailSender {
         // Envio
         // -----------------------------------------------------------------
 
-        // Envia usando o JavaMailSender do Spring (spring.mail.*).
+        /**
+         * Envia o e-mail usando o JavaMailSender configurado pelo Spring
+         * (propriedades spring.mail.*).
+         *
+         * O assunto e a mensagem são os valores definidos anteriormente no objeto
+         * Envio por withSubject() e withMessage(). O remetente é o configurado em
+         * spring.mail.username.
+         *
+         * Exemplo de chamada pelo service:
+         * emailSender.novoEmail()
+         *     .to(destinatario)
+         *     .withSubject(assunto)
+         *     .withMessage(mensagem)
+         *     .send();
+         */
         public void send() throws MessagingException {
             enviar(mailSender, from, subject, body);
         }
 
-        // Envia usando as propriedades email.* (EmailConfig).
-        // Se o assunto ou a mensagem não forem informados, usa os padrões da config.
+        /**
+         * sobrecarga DO MÉTODO ACIMA
+         * Envia o e-mail usando as configurações recebidas em EmailConfig
+         * (propriedades email.*).
+         *
+         * Se o assunto ou a mensagem não tiverem sido definidos no objeto Envio,
+         * este método usa os valores padrão de EmailConfig. Essas escolhas ficam em
+         * variáveis locais e não alteram os campos subject e body do objeto Envio.
+         *
+         * TEMPORÁRIO: os padrões ainda existem porque a rota de anexo trata
+         * assunto e mensagem como opcionais. Quando o EmailAttachmentRequestDTO
+         * também exigir esses campos, este fallback será removido (passo 5).
+         *
+         * O método cria um JavaMailSender com as configurações de EmailConfig e usa
+         * o username dessa configuração como remetente.
+         *
+         * Exemplo de chamada pelo service:
+         * emailSender.novoEmail()
+         *     .to(destinatario)
+         *     .send(emailConfig);
+         */
         public void send(EmailConfig config) throws MessagingException {
-            // Variáveis locais: não alteram o estado do Envio.
-            String assunto = (subject == null || subject.isBlank()) ? config.getSubject() : subject;
-            String mensagem = (body == null || body.isBlank()) ? config.getMessage() : body;
+            // Usa o valor definido no Envio ou, se estiver vazio, o padrão do EmailConfig.
+            String assunto = (subject == null || subject.isBlank())
+                    ? config.getSubject()
+                    : subject;
+
+            String mensagem = (body == null || body.isBlank())
+                    ? config.getMessage()
+                    : body;
+
+            // Garante que há assunto e mensagem, mesmo depois de consultar os padrões.
+            if (assunto == null || assunto.isBlank()) {
+                throw new IllegalStateException(
+                        "Informe um assunto ou configure um assunto padrão em EmailConfig."
+                );
+            }
+
+            if (mensagem == null || mensagem.isBlank()) {
+                throw new IllegalStateException(
+                        "Informe uma mensagem ou configure uma mensagem padrão em EmailConfig."
+                );
+            }
 
             enviar(criarSender(config), config.getUsername(), assunto, mensagem);
         }

@@ -15,16 +15,22 @@ import org.springframework.data.mapping.PropertyReferenceException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.validation.ObjectError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
-import org.springframework.validation.ObjectError;
-import java.util.stream.Collectors;
+import java.util.List;
 
 /**
  * Centraliza o tratamento de exceções lançadas durante as requisições
@@ -35,6 +41,11 @@ import java.util.stream.Collectors;
  * Importante: como existe um handler genérico para {@link Exception}, toda exceção nova
  * precisa de um handler próprio aqui. O {@code @ResponseStatus} da classe da exceção não
  * é consultado quando um handler do advice já captura a exceção.
+ *
+ * FORMATO ÚNICO: toda resposta de erro da API usa {@link ExceptionResponse}.
+ * Inclusive os erros que o próprio Spring trata (JSON mal formado, método HTTP
+ * não suportado, arquivo acima do limite etc.), que por padrão sairiam no formato
+ * ProblemDetail. Veja handleExceptionInternal().
  */
 @RestControllerAdvice
 public class CustomEntityResponseHandler_RealProject
@@ -81,8 +92,22 @@ public class CustomEntityResponseHandler_RealProject
      * Trata erros de validação causados por argumentos inválidos, como falhas
      * nas validações de DTOs anotados com {@code @Valid}.
      *
-     * As mensagens de validação são reunidas em uma única resposta HTTP 400
-     * (BAD_REQUEST).
+     * Vale para as duas formas de entrada:
+     *   - @RequestBody (JSON), como em POST /email/v1;
+     *   - @ModelAttribute (form-data), como em POST /email/v1/attachment.
+     *
+     * Cada mensagem vem com o NOME DO CAMPO na frente, para o cliente saber
+     * exatamente o que corrigir. Em listas, o índice indica o item:
+     *   "to[1]: Informe um endereço de e-mail válido."  → o SEGUNDO e-mail está errado.
+     *
+     * As mensagens são ordenadas para que a resposta seja sempre igual
+     * para a mesma entrada (o Bean Validation não garante ordem).
+     *
+     * Observação: o nome mostrado é o do campo Java. Nos DTOs de e-mail ele é
+     * igual ao do JSON; em DTOs com @JsonProperty diferente (ex.: Person), o
+     * nome Java aparece no lugar do nome do JSON.
+     *
+     * @return resposta HTTP 400 (BAD_REQUEST)
      */
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
@@ -91,16 +116,60 @@ public class CustomEntityResponseHandler_RealProject
             HttpStatusCode status,
             WebRequest request) {
 
-        // Junta as mensagens de todos os erros de validação em um único texto,
-        // separadas por "; " (o separador só aparece ENTRE as mensagens, nunca no final).
-        // Ex.: "O destinatário é obrigatório.; O assunto deve ter no máximo 200 caracteres."
-        String errors = ex.getBindingResult().getAllErrors().stream()
-                .map(ObjectError::getDefaultMessage)
-                .collect(Collectors.joining("; "));
+        List<ObjectError> erros = ex.getBindingResult().getAllErrors();
+        List<String> mensagens = new ArrayList<>();
+
+        for (int i = 0; i < erros.size(); i++) {
+            ObjectError erro = erros.get(i);
+
+            // FieldError: erro ligado a um campo (ex.: subject, to[0]).
+            // ObjectError puro: regra que vale para o objeto inteiro, sem campo.
+            if (erro instanceof FieldError campo) {
+                mensagens.add(campo.getField() + ": " + campo.getDefaultMessage());
+            } else {
+                mensagens.add(erro.getDefaultMessage());
+            }
+        }
+
+        Collections.sort(mensagens);
+
+        // Junta as mensagens separadas por "; " (o separador só aparece ENTRE elas).
+        // Ex.: "subject: O assunto é obrigatório.; to[0]: Informe um endereço de e-mail válido."
+        String errors = String.join("; ", mensagens);
 
         ExceptionResponse response = new ExceptionResponse(
                 new Date(),
                 errors,
+                request.getDescription(false));
+
+        return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
+    }
+
+    /**
+     * Trata corpos de requisição que não podem ser lidos: JSON mal formado,
+     * vírgula sobrando, ou tipo errado (ex.: "to": "a@x.com" quando a API
+     * espera uma lista).
+     *
+     * A mensagem técnica do Jackson NÃO vai para o cliente: ela expõe nomes de
+     * classes Java (ex.: java.util.ArrayList). O cliente recebe uma mensagem clara;
+     * o detalhe fica no log em nível debug, para investigação.
+     *
+     * Por ser erro do cliente, não é registrado como erro no log.
+     *
+     * @return resposta HTTP 400 (BAD_REQUEST)
+     */
+    @Override
+    protected ResponseEntity<Object> handleHttpMessageNotReadable(
+            HttpMessageNotReadableException ex,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
+
+        logger.debug("Corpo da requisição ilegível", ex);
+
+        ExceptionResponse response = new ExceptionResponse(
+                new Date(),
+                "Corpo da requisição inválido. Verifique o formato do JSON e os tipos dos campos.",
                 request.getDescription(false));
 
         return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
@@ -193,6 +262,63 @@ public class CustomEntityResponseHandler_RealProject
     }
 
     // ---------------------------------------------------------------------
+    // Arquivo grande demais (413)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Trata uploads acima do limite configurado em
+     * spring.servlet.multipart.max-file-size / max-request-size.
+     *
+     * O Spring lança a exceção antes de chegar ao controller, por isso ela é
+     * tratada aqui e não no service. Erro do cliente: não vai para o log como erro.
+     *
+     * @return resposta HTTP 413 (PAYLOAD_TOO_LARGE)
+     */
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(
+            MaxUploadSizeExceededException ex,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
+
+        ExceptionResponse response = new ExceptionResponse(
+                new Date(),
+                "O arquivo enviado excede o tamanho máximo permitido.",
+                request.getDescription(false));
+
+        return new ResponseEntity<>(response, HttpStatus.PAYLOAD_TOO_LARGE);
+    }
+
+    // ---------------------------------------------------------------------
+    // Serviço externo indisponível (503)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Trata falhas no envio de e-mails, como erro de autenticação,
+     * servidor SMTP indisponível ou problema de comunicação.
+     *
+     * 503 (e não 500): a falha não é um defeito da aplicação, e sim de um
+     * serviço do qual ela depende (o servidor de e-mail). O 503 indica ao
+     * cliente que a operação pode funcionar se for tentada mais tarde.
+     *
+     * Dados inválidos NÃO chegam aqui: são barrados antes, pelo @Valid (400).
+     *
+     * A causa técnica é registrada no log; o cliente recebe apenas a
+     * mensagem definida na {@link EmailException}.
+     *
+     * @return resposta HTTP 503 (SERVICE_UNAVAILABLE)
+     */
+    @ExceptionHandler(EmailException.class)
+    public final ResponseEntity<ExceptionResponse> handleEmailException(
+            EmailException exception,
+            WebRequest request) {
+
+        logger.error("Falha ao enviar e-mail", exception);
+
+        return buildResponse(exception, request, HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    // ---------------------------------------------------------------------
     // Falhas do servidor (500)
     // ---------------------------------------------------------------------
 
@@ -216,6 +342,11 @@ public class CustomEntityResponseHandler_RealProject
      * Trata exceções sem um tratamento específico nesta classe.
      * Deve ser o último handler da classe, como rede de segurança.
      *
+     * SEGURANÇA: a mensagem da exceção NÃO é devolvida ao cliente. Num erro
+     * inesperado ela pode conter SQL, nomes de tabelas, caminhos de arquivos
+     * ou detalhes internos de bibliotecas. O cliente recebe uma mensagem
+     * genérica; o detalhe completo fica no log.
+     *
      * @return resposta HTTP 500 (INTERNAL_SERVER_ERROR)
      */
     @ExceptionHandler(Exception.class)
@@ -226,7 +357,59 @@ public class CustomEntityResponseHandler_RealProject
         // Sem este log, erros inesperados seriam devolvidos ao cliente sem deixar rastro no servidor.
         logger.error("Erro inesperado ao processar a requisição", exception);
 
-        return buildResponse(exception, request, HttpStatus.INTERNAL_SERVER_ERROR);
+        ExceptionResponse response = new ExceptionResponse(
+                new Date(),
+                "Erro interno no servidor. Tente novamente mais tarde.",
+                request.getDescription(false));
+
+        return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    // ---------------------------------------------------------------------
+    // Padronização das respostas tratadas pelo próprio Spring
+    // ---------------------------------------------------------------------
+
+    /**
+     * Ponto por onde passam TODAS as respostas que o ResponseEntityExceptionHandler
+     * monta sozinho e que não sobrescrevemos acima, como:
+     *   - 405: método HTTP não suportado (ex.: GET em rota só POST);
+     *   - 415: Content-Type não suportado (ex.: JSON na rota de form-data);
+     *   - 400: parte do multipart ou parâmetro obrigatório ausente.
+     *
+     * Por padrão, essas respostas saem no formato ProblemDetail. Aqui chamamos o
+     * comportamento original (super) e só trocamos o CORPO por ExceptionResponse,
+     * mantendo o status e os cabeçalhos que o Spring definiu (ex.: o cabeçalho
+     * Allow no 405). Assim a API inteira responde erros no mesmo formato.
+     */
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(
+            Exception ex,
+            Object body,
+            HttpHeaders headers,
+            HttpStatusCode statusCode,
+            WebRequest request) {
+
+        ResponseEntity<Object> padrao =
+                super.handleExceptionInternal(ex, body, headers, statusCode, request);
+
+        // O Spring devolve null quando a resposta já foi enviada ao cliente;
+        // nesse caso não há mais nada a fazer.
+        if (padrao == null) {
+            return null;
+        }
+
+        // Reaproveita a descrição que o Spring montou no ProblemDetail.
+        String mensagem = "Requisição inválida.";
+        if (padrao.getBody() instanceof ProblemDetail detalhe && detalhe.getDetail() != null) {
+            mensagem = detalhe.getDetail();
+        }
+
+        ExceptionResponse response = new ExceptionResponse(
+                new Date(),
+                mensagem,
+                request.getDescription(false));
+
+        return new ResponseEntity<>(response, padrao.getHeaders(), padrao.getStatusCode());
     }
 
     // ---------------------------------------------------------------------
@@ -245,25 +428,5 @@ public class CustomEntityResponseHandler_RealProject
                 request.getDescription(false));
 
         return new ResponseEntity<>(response, status);
-    }
-
-
-    /**
-     * Trata falhas no envio de e-mails, como erro de autenticação,
-     * servidor SMTP indisponível ou problema ao montar a mensagem.
-     *
-     * A causa técnica é registrada no log; o cliente recebe apenas a
-     * mensagem definida na {@link EmailException}.
-     *
-     * @return resposta HTTP 500 (INTERNAL_SERVER_ERROR)
-     */
-    @ExceptionHandler(EmailException.class)
-    public final ResponseEntity<ExceptionResponse> handleEmailException(
-            EmailException exception,
-            WebRequest request) {
-
-        logger.error("Falha ao enviar e-mail", exception);
-
-        return buildResponse(exception, request, HttpStatus.INTERNAL_SERVER_ERROR);
     }
 }

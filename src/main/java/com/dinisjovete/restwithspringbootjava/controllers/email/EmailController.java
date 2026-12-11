@@ -41,13 +41,17 @@ public class EmailController implements EmailControllerDocs {
     /*
      * Requisição:
      * {
-     *     "to": "ana@exemplo.com",
+     *     "to": ["ana@exemplo.com", "joao@exemplo.com"],
      *     "subject": "Teste",
-     *     "message": "Olá!"
+     *     "body": "Olá!"
      * }
      *
-     * "to" aceita um destinatário.
-     * "subject" e "message" são opcionais.
+     * "to" é uma lista: aceita um ou vários destinatários (máximo 50).
+     * "subject" e "body" são obrigatórios.
+     *
+     * A validação acontece no @Valid, ANTES de chegar ao service:
+     * se faltar algum campo, o Spring lança MethodArgumentNotValidException
+     * e o service nem é chamado.
      *
      * Resposta (200):
      * {
@@ -64,12 +68,13 @@ public class EmailController implements EmailControllerDocs {
             }
     )
     public EmailResponseDTO sendEmail(
-            @Valid @RequestBody EmailRequestDTO request
+            @Valid @RequestBody EmailRequestDTO dto
     ) {
+        // O DTO agora é uma classe (não mais record): os dados saem pelos getters.
         service.enviarSimples(
-                request.to(),
-                request.subject(),
-                request.message()
+                dto.getTo(),
+                dto.getSubject(),
+                dto.getBody()
         );
 
         return new EmailResponseDTO("E-mail enviado com sucesso.");
@@ -84,13 +89,17 @@ public class EmailController implements EmailControllerDocs {
      * Configuração no Postman: Body > form-data
      *
      *   KEY       TYPE    VALUE              OBRIGATÓRIO
-     *   to        Text    ana@exemplo.com    sim
-     *   subject   Text    Relatório          não
-     *   message   Text    Segue em anexo.    não
+     *   to        Text    ana@exemplo.com    sim (repita a chave para mais destinatários)
+     *   subject   Text    Relatório          sim
+     *   body      Text    Segue em anexo.    sim
      *   file      File    relatorio.pdf      sim
      *
      * Não adicione o cabeçalho Content-Type manualmente: o Postman gera o
      * multipart/form-data com o boundary sozinho.
+     *
+     * A validação acontece no @Valid, ANTES de chegar ao service, como na
+     * rota simples. Aqui o DTO é preenchido pelo @ModelAttribute (form-data),
+     * não pelo @RequestBody (JSON).
      *
      * Resposta (200):
      * {
@@ -110,11 +119,12 @@ public class EmailController implements EmailControllerDocs {
     public EmailResponseDTO sendEmailWithAttachment(
             @Valid @ModelAttribute EmailAttachmentRequestDTO request
     ) {
+        // O DTO agora é uma classe (não mais record): os dados saem pelos getters.
         service.enviarComAnexo(
-                request.to(),
-                request.subject(),
-                request.message(),
-                request.file()
+                request.getTo(),
+                request.getSubject(),
+                request.getBody(),
+                request.getFile()
         );
 
         return new EmailResponseDTO("E-mail com anexo enviado.");
@@ -134,15 +144,15 @@ public class EmailController implements EmailControllerDocs {
  *
  * Requisição:
  * {
- *     "to": "ana@exemplo.com",
+ *     "to": ["ana@exemplo.com"],
  *     "subject": "Teste simples",
- *     "message": "Olá! Enviado pela minha API."
+ *     "body": "Olá! Enviado pela minha API."
  * }
  *
  * Campos:
- * - to      : obrigatório; um destinatário
- * - subject : opcional (padrão: email.subject)
- * - message : opcional (padrão: email.message)
+ * - to      : obrigatório; lista com 1 a 50 destinatários válidos (até 254 caracteres cada)
+ * - subject : obrigatório; até 200 caracteres, sem quebra de linha
+ * - body    : obrigatório; até 10.000 caracteres
  *
  * Resposta (200 OK):
  * {
@@ -150,7 +160,7 @@ public class EmailController implements EmailControllerDocs {
  * }
  *
  * Erros:
- * - 400: destinatário ausente, em branco ou mal formatado
+ * - 400: destinatário, assunto ou mensagem ausentes, em branco ou inválidos
  * - 500: falha no envio
  */
 
@@ -167,13 +177,15 @@ public class EmailController implements EmailControllerDocs {
  * - Body: form-data
  *
  *   KEY       TYPE    VALUE                           OBRIGATÓRIO
- *   to        Text    ana@exemplo.com                 sim
- *   subject   Text    Teste com imagem                não
- *   message   Text    Olá! Enviado pela minha API.    não
+ *   to        Text    ana@exemplo.com                 sim (repita para vários)
+ *   subject   Text    Teste com imagem                sim
+ *   body      Text    Olá! Enviado pela minha API.    sim
  *   file      File    foto.jpg                        sim
  *
  * Esta rota não recebe JSON: cada campo é uma linha do form-data.
  * Extensões aceitas: jpg, jpeg, png, gif, pdf, txt e csv.
+ * Mesmos limites da rota simples: subject até 200 caracteres (sem quebra
+ * de linha) e body até 10.000 caracteres.
  *
  * Resposta (200 OK):
  * {
@@ -197,7 +209,7 @@ public class EmailController implements EmailControllerDocs {
  * [ ] Limitar a quantidade de envios por usuário (rate limit)
  *
  * RECOMENDADO
- * [ ] Responder 400 (e não 500) para erros de validação do destinatário
+ * [x] Responder 400 (e não 500) para erros de validação do destinatário
  * [ ] Definir um limite de tamanho próprio para o anexo
  *     (o multipart global é 200 MB; o Gmail aceita cerca de 25 MB)
  * [ ] Criar testes automatizados do EmailService e do EmailController
