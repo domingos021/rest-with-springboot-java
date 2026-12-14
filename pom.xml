@@ -42,6 +42,10 @@
              "Java 25 (69) is not supported by the current version of Byte Buddy".
              Esta propriedade sobrescreve a versão gerenciada pelo Spring Boot. -->
         <byte-buddy.version>1.17.7</byte-buddy.version>
+
+        <!-- JJWT: versão da biblioteca de geração/validação de tokens JWT.
+             O Spring Boot NÃO gerencia essa versão. Confira a mais recente em https://mvnrepository.com -->
+        <jjwt.version>0.12.6</jjwt.version>
     </properties>
 
     <!-- 5ª - DEPENDÊNCIAS DO PROJETO -->
@@ -166,6 +170,36 @@
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
 
+        <!-- SPRING SECURITY: autenticação, autorização e cadeia de filtros (SecurityFilterChain).
+             Base para proteger a API com JWT. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security</artifactId>
+        </dependency>
+
+        <!-- JJWT API: interfaces usadas no código para gerar e validar tokens JWT -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-api</artifactId>
+            <version>${jjwt.version}</version>
+        </dependency>
+
+        <!-- JJWT IMPL: implementação interna da biblioteca, necessária apenas em tempo de execução -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- JJWT JACKSON: serialização e desserialização dos claims do token em JSON -->
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+
         <!-- POSTGRESQL DRIVER: Driver JDBC necessário para estabelecer a comunicação física entre a aplicação Java e o banco de dados PostgreSQL -->
         <dependency>
             <groupId>org.postgresql</groupId>
@@ -284,6 +318,13 @@
         <dependency>
             <groupId>org.testcontainers</groupId>
             <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- SPRING SECURITY TEST: @WithMockUser e utilitários para testar endpoints protegidos -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
 
