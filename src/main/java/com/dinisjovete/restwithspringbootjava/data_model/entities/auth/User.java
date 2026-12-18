@@ -16,7 +16,8 @@ import java.util.Objects;
 /**
  * ============================================================================
  * Entidade: User
- * Tabela:   public.users  (migration V13__Create_Table_Users.sql)
+ * Tabela:   public.users  (migrations V13__Create_Table_Users.sql e
+ *           V17__Alter_Table_Users_Email_Cpf.sql)
  * ============================================================================
  * Implementa o contrato {@link UserDetails}, que permite ao Spring Security
  * obter os dados do usuário e verificar se a conta pode autenticar.
@@ -37,10 +38,14 @@ import java.util.Objects;
 @Entity
 @Table(
         name = "users",
-        // Unicidade do user_name (login): espelha a constraint uk_user_name da migration V13.
+        // Unicidade do email (login) e do cpf: espelha as constraints uk_user_email e
+        // uk_user_cpf da migration V17.
         // Declarada aqui, no nível da tabela, e NÃO no @Column do atributo, para não repetir a regra.
         // Quem garante a unicidade de fato é o banco (via Flyway); esta anotação serve de documentação.
-        uniqueConstraints = @UniqueConstraint(name = "uk_user_name", columnNames = "user_name")
+        uniqueConstraints = {
+                @UniqueConstraint(name = "uk_user_email", columnNames = "email"),
+                @UniqueConstraint(name = "uk_user_cpf", columnNames = "cpf")
+        }
 )
 public class User implements UserDetails, Serializable {
 
@@ -58,14 +63,24 @@ public class User implements UserDetails, Serializable {
 
     /*
      * Passo 2: Dados de identificação.
-     * userName é o "login" usado na autenticação (único no banco).
-     * A unicidade NÃO é declarada aqui: está no @UniqueConstraint do @Table (uk_user_name).
+     * email é o "login" usado na autenticação (único no banco).
+     * Sempre salvo normalizado (trim e minúsculas) pelo service.
+     * A unicidade NÃO é declarada aqui: está no @UniqueConstraint do @Table (uk_user_email).
      */
-    @Column(name = "user_name", length = 255)
-    private String userName;
+    @Column(name = "email", length = 255)
+    private String email;
 
     @Column(name = "full_name", length = 255)
     private String fullName;
+
+    /*
+     * CPF: somente os 11 dígitos, sem pontos e traço (normalizado pelo service).
+     * Opcional (NULL permitido). A unicidade e o formato estão no banco (V17) e a
+     * unicidade também no @UniqueConstraint do @Table (uk_user_cpf).
+     * Dado pessoal (LGPD): nunca entra no toString() nem em log.
+     */
+    @Column(name = "cpf", length = 11)
+    private String cpf;
 
     /*
      * Passo 3: Senha.
@@ -117,7 +132,7 @@ public class User implements UserDetails, Serializable {
      * permissões é pequena e o usuário é sempre carregado para autenticar,
      * o custo extra é baixo.
      *
-     * Por isso a consulta de autenticação (UserRepository.findByUserName)
+     * Por isso a consulta de autenticação (UserRepository.findByEmail)
      * não precisa de JOIN FETCH nem de @EntityGraph.
      *
      * Se um dia for preciso evitar esse carregamento em consultas que não
@@ -153,11 +168,14 @@ public class User implements UserDetails, Serializable {
     public User() {
     }
 
-    public User(String userName, String fullName, String password,
+    /*
+     * O cpf não entra no construtor porque é opcional: é preenchido pelo setCpf().
+     */
+    public User(String email, String fullName, String password,
                 Boolean accountNonExpired, Boolean accountNonLocked,
                 Boolean credentialsNonExpired, Boolean enabled
     ) {
-        this.userName = userName;
+        this.email = email;
         this.fullName = fullName;
         this.password = password;
         this.accountNonExpired = accountNonExpired;
@@ -206,11 +224,11 @@ public class User implements UserDetails, Serializable {
     }
 
     /*
-     * No Spring Security, "username" é o login. No nosso modelo é o userName.
+     * No Spring Security, "username" é o login. No nosso modelo é o email.
      */
     @Override
     public String getUsername() {
-        return this.userName;
+        return this.email;
     }
 
     /*
@@ -290,12 +308,12 @@ public class User implements UserDetails, Serializable {
         this.id = id;
     }
 
-    public String getUserName() {
-        return userName;
+    public String getEmail() {
+        return email;
     }
 
-    public void setUserName(String userName) {
-        this.userName = userName;
+    public void setEmail(String email) {
+        this.email = email;
     }
 
     public String getFullName() {
@@ -304,6 +322,14 @@ public class User implements UserDetails, Serializable {
 
     public void setFullName(String fullName) {
         this.fullName = fullName;
+    }
+
+    public String getCpf() {
+        return cpf;
+    }
+
+    public void setCpf(String cpf) {
+        this.cpf = cpf;
     }
 
     public void setPassword(String password) {
@@ -376,12 +402,13 @@ public class User implements UserDetails, Serializable {
      * credenciais em logs. As permissões também ficam de fora: são uma
      * coleção e deixariam o log longo, e o toString() não deve depender de
      * uma associação com outra tabela.
+     * O CPF também fica de fora: é dado pessoal (LGPD) e não deve aparecer em logs.
      */
     @Override
     public String toString() {
         return "User{" +
                 "id=" + id +
-                ", userName='" + userName + '\'' +
+                ", email='" + email + '\'' +
                 ", fullName='" + fullName + '\'' +
                 ", enabled=" + enabled +
                 '}';

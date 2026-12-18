@@ -4,34 +4,28 @@ import com.dinisjovete.restwithspringbootjava.data_model.entities.auth.User;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
 
-
-/*
- * JpaRepository<T, ID> recebe dois tipos:
- * - T: a entidade gerenciada pelo repositório; neste caso, User.
- * - ID: o tipo do identificador da entidade; neste caso, Long.
- *
- * JpaRepository fornece métodos prontos para operações comuns,
- * como salvar, buscar e excluir registros.
- */
+@Repository
 public interface UserRepository extends JpaRepository<User, Long> {
 
     /*
-     * Usado na autenticação (loadUserByUsername) para buscar o usuário pelo login.
-     *
-     * A consulta usa o atributo da entidade (userName), não o método
-     * getUsername() do contrato UserDetails.
-     *
-     * Se o login não existir, o service pode lançar UsernameNotFoundException
-     * em vez de trabalhar com null.
-     *
-     * As permissões precisam estar carregadas quando getAuthorities() for chamado.
-     * Como esta consulta não usa @EntityGraph nem JOIN FETCH, o acesso à associação
-     * LAZY pode causar LazyInitializationException se ocorrer depois que a sessão
-     * do Hibernate for encerrada.
+     * Busca usada na autenticação. O e-mail é o login.
+     * O valor deve chegar já normalizado (trim e minúsculas) pelo service.
+     * As permissões vêm junto (EAGER), então não precisa de JOIN FETCH.
      */
-    @Query("SELECT u FROM User u WHERE u.userName = :userName")
-    Optional<User> findByUserName(@Param("userName") String userName);
+    @Query("SELECT u FROM User u WHERE u.email = :email")
+    Optional<User> findByEmail(@Param("email") String email);
+
+    // Spring Data gera a consulta pelo nome do método. Não precisa de @Query.
+    boolean existsByEmail(String email);
+
+    /*
+     * Atenção: só chame este método com um CPF informado e já normalizado
+     * (11 dígitos). Com null, a consulta vira "cpf IS NULL" e devolve true
+     * se existir qualquer usuário sem CPF.
+     */
+    boolean existsByCpf(String cpf);
 }

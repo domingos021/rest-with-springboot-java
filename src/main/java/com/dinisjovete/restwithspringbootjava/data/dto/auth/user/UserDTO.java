@@ -1,8 +1,10 @@
 package com.dinisjovete.restwithspringbootjava.data.dto.auth.user;
 
+import com.dinisjovete.restwithspringbootjava.data.dto.serializer.CpfSerializer;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import org.springframework.hateoas.RepresentationModel;
 
 import java.io.Serial;
@@ -10,6 +12,9 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+
+// AJUSTE: importe aqui o serializador de CPF que você já usa no PersonDTOV2
+// import ...CpfSerializer;
 
 /*
  * ============================================================================
@@ -30,18 +35,20 @@ import java.util.Objects;
  * credentialsNonExpired) também ficam de fora: o cliente só precisa saber se
  * a conta está habilitada.
  *
+ * O CPF é dado pessoal (LGPD): quando existe, só sai MASCARADO na resposta
+ * (serializador no campo), nunca completo.
+ *
  * ATENÇÃO AO CONVERTER ENTIDADE -> DTO:
- * "Perfis" vem de User.getRoles(), que lê a associação LAZY de permissões.
- * O mapper precisa rodar dentro de uma transação (ou depois de uma consulta
- * que já tenha carregado as permissões), senão ocorre
- * LazyInitializationException (open-in-view=false).
+ * "Perfis" vem de User.getRoles(). A associação de permissões é EAGER, então
+ * elas já vêm carregadas junto com o usuário buscado no banco, e não há risco
+ * de LazyInitializationException ao converter.
  * ============================================================================
  */
 
 /*
  * Campos previstos no contrato da API (na ordem de saída do JSON):
  *
- * "ID_usuário", "Login", "Nome_completo", "Habilitado" e "Perfis".
+ * "ID_usuário", "Email", "Nome_completo", "CPF", "Habilitado" e "Perfis".
  */
 
 // Campos com valor null não serão enviados no JSON de resposta.
@@ -49,8 +56,9 @@ import java.util.Objects;
 // Define a ordem de saída dos campos no JSON (nomes conforme @JsonProperty).
 @JsonPropertyOrder({
         "ID_usuário",
-        "Login",
+        "Email",
         "Nome_completo",
+        "CPF",
         "Habilitado",
         "Perfis"
 })
@@ -71,12 +79,18 @@ public class UserDTO extends RepresentationModel<UserDTO>
     private Long id;
 
     // @JsonProperty separa o nome usado no Java do nome exposto no JSON.
-    // Exemplo: userName (Java) -> "Login" (JSON)
-    @JsonProperty("Login")
-    private String userName;
+    // Exemplo: email (Java) -> "Email" (JSON). O e-mail é o login do usuário.
+    @JsonProperty("Email")
+    private String email;
 
     @JsonProperty("Nome_completo")
     private String fullName;
+
+    // CPF opcional (a coluna aceita NULL). Sai mascarado, nunca completo.
+    // Com null, o @JsonInclude(NON_NULL) da classe omite o campo do JSON.
+    @JsonProperty("CPF")
+    @JsonSerialize(using = CpfSerializer.class) // AJUSTE: nome do seu serializador
+    private String cpf;
 
     // Conta habilitada? A coluna da entidade aceita NULL (Boolean); o mapper
     // deve usar isEnabled() da entidade, que já trata NULL como false.
@@ -109,14 +123,16 @@ public class UserDTO extends RepresentationModel<UserDTO>
     // Construtor parametrizado
     public UserDTO(
             Long id,
-            String userName,
+            String email,
             String fullName,
+            String cpf,
             boolean enabled,
             List<String> roles
     ) {
         this.id = id;
-        this.userName = userName;
+        this.email = email;
         this.fullName = fullName;
+        this.cpf = cpf;
         this.enabled = enabled;
         this.roles = roles == null ? new ArrayList<>() : roles;
     }
@@ -133,12 +149,12 @@ public class UserDTO extends RepresentationModel<UserDTO>
         this.id = id;
     }
 
-    public String getUserName() {
-        return userName;
+    public String getEmail() {
+        return email;
     }
 
-    public void setUserName(String userName) {
-        this.userName = userName;
+    public void setEmail(String email) {
+        this.email = email;
     }
 
     public String getFullName() {
@@ -147,6 +163,14 @@ public class UserDTO extends RepresentationModel<UserDTO>
 
     public void setFullName(String fullName) {
         this.fullName = fullName;
+    }
+
+    public String getCpf() {
+        return cpf;
+    }
+
+    public void setCpf(String cpf) {
+        this.cpf = cpf;
     }
 
     public boolean isEnabled() {
@@ -196,12 +220,13 @@ public class UserDTO extends RepresentationModel<UserDTO>
     // ========================================================================
     // TO STRING
     // ========================================================================
+    // O CPF fica de fora: é dado pessoal (LGPD) e não deve aparecer em logs.
 
     @Override
     public String toString() {
         return "UserDTO{" +
                 "id=" + id +
-                ", userName='" + userName + '\'' +
+                ", email='" + email + '\'' +
                 ", fullName='" + fullName + '\'' +
                 ", enabled=" + enabled +
                 ", roles=" + roles +
@@ -214,8 +239,9 @@ public class UserDTO extends RepresentationModel<UserDTO>
  *
  * {
  *   "ID_usuário": 1,
- *   "Login": "domingos",
+ *   "Email": "domingos@exemplo.com",
  *   "Nome_completo": "Domingos Jovete",
+ *   "CPF": "***.456.789-**",
  *   "Habilitado": true,
  *   "Perfis": ["ADMIN"]
  * }

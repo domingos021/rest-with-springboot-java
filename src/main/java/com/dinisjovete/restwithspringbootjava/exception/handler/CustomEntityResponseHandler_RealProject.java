@@ -27,6 +27,8 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
@@ -428,5 +430,56 @@ public class CustomEntityResponseHandler_RealProject
                 request.getDescription(false));
 
         return new ResponseEntity<>(response, status);
+    }
+
+    // ---------------------------------------------------------------------
+    // Não autenticado (401) e sem permissão (403)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Trata falhas de autenticação no login: senha errada, login inexistente,
+     * conta bloqueada, desabilitada ou expirada (todas filhas de
+     * AuthenticationException).
+     *
+     * A mensagem é genérica de propósito: não revela se o login existe nem o
+     * estado da conta (evita descobrir quais logins são válidos). O tipo exato
+     * da falha fica só no log, em nível debug.
+     *
+     * @return resposta HTTP 401 (UNAUTHORIZED)
+     */
+    @ExceptionHandler(AuthenticationException.class)
+    public final ResponseEntity<ExceptionResponse> handleAuthenticationException(
+            AuthenticationException exception,
+            WebRequest request) {
+
+        logger.debug("Falha de autenticação: {}", exception.getClass().getSimpleName());
+
+        ExceptionResponse response = new ExceptionResponse(
+                new Date(),
+                "Login ou senha inválidos.",
+                request.getDescription(false));
+
+        return new ResponseEntity<>(response, HttpStatus.UNAUTHORIZED);
+    }
+
+    /**
+     * Trata o usuário autenticado que tenta algo para o qual não tem permissão
+     * (será usado quando entrar o @PreAuthorize nos controllers).
+     *
+     * Sem este handler, o handler genérico de Exception transformaria o 403 em 500.
+     *
+     * @return resposta HTTP 403 (FORBIDDEN)
+     */
+    @ExceptionHandler(AccessDeniedException.class)
+    public final ResponseEntity<ExceptionResponse> handleAccessDeniedException(
+            AccessDeniedException exception,
+            WebRequest request) {
+
+        ExceptionResponse response = new ExceptionResponse(
+                new Date(),
+                "Acesso negado. Você não tem permissão para esta operação.",
+                request.getDescription(false));
+
+        return new ResponseEntity<>(response, HttpStatus.FORBIDDEN);
     }
 }
