@@ -14,6 +14,8 @@ import org.springframework.hateoas.PagedModel;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
+import java.security.Principal;
+
 /*
  * Concentra a documentação Swagger do UserController. O Controller implementa
  * esta interface e fica só com rotas, validação (@Valid), chamada ao Service
@@ -44,6 +46,29 @@ public interface UserControllerDocs {
             }
     )
     UserDTO findById(Long id);
+
+    // GET /user/v1/me
+    @Operation(
+            summary = "Find the logged-in User",
+            description = "Here we are getting the data of the authenticated user itself. "
+                    + "The user is identified by the token, so no ID is sent. Any authenticated user can call it",
+            responses = {
+                    @ApiResponse(
+                            responseCode = "200",
+                            description = "Successfully retrieved the logged-in user",
+                            content = {
+                                    @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                            schema = @Schema(implementation = UserDTO.class)),
+                                    @Content(mediaType = MediaType.APPLICATION_XML_VALUE,
+                                            schema = @Schema(implementation = UserDTO.class)),
+                                    @Content(mediaType = CustomMediaType.APPLICATION_YAML_VALUE,
+                                            schema = @Schema(implementation = UserDTO.class))
+                            }
+                    ),
+                    @ApiResponse(responseCode = "401", description = "Missing or invalid token")
+            }
+    )
+    UserDTO findMe(Principal principal);
 
     // GET /user/v1
     @Operation(
@@ -92,6 +117,32 @@ public interface UserControllerDocs {
     )
     ResponseEntity<UserDTO> create(UserInsertDTO userDTO);
 
+    // PUT /user/v1/me
+    @Operation(
+            summary = "Update the logged-in User",
+            description = "Here we are updating the full name of the authenticated user itself. "
+                    + "The user is identified by the token, so no ID is sent and nobody can change another person's data here. "
+                    + "E-mail (login), CPF, password, permissions and account status are not changed here",
+            responses = {
+                    @ApiResponse(
+                            responseCode = "200",
+                            description = "User successfully updated",
+                            content = {
+                                    @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                            schema = @Schema(implementation = UserDTO.class)),
+                                    @Content(mediaType = MediaType.APPLICATION_XML_VALUE,
+                                            schema = @Schema(implementation = UserDTO.class)),
+                                    @Content(mediaType = CustomMediaType.APPLICATION_YAML_VALUE,
+                                            schema = @Schema(implementation = UserDTO.class))
+                            }
+                    ),
+                    @ApiResponse(responseCode = "400", description = "Malformed body or invalid data"),
+                    @ApiResponse(responseCode = "401", description = "Missing or invalid token"),
+                    @ApiResponse(responseCode = "415", description = "Unsupported Content-Type (use JSON, XML or YAML)")
+            }
+    )
+    UserDTO updateMe(Principal principal, UserUpdateDTO userUpdate);
+
     // PUT /user/v1/{id}
     @Operation(
             summary = "Update a User",
@@ -117,4 +168,16 @@ public interface UserControllerDocs {
             }
     )
     UserDTO update(Long id, UserUpdateDTO userUpdate);
+
+    // DELETE /user/v1/{id}
+    @Operation(
+            summary = "Delete a User",
+            description = "Here we are deleting a user by its ID, together with its permission links. Only ADMIN can do it",
+            responses = {
+                    @ApiResponse(responseCode = "204", description = "User successfully deleted"),
+                    @ApiResponse(responseCode = "400", description = "Invalid ID (not a number)"),
+                    @ApiResponse(responseCode = "404", description = "User not found")
+            }
+    )
+    ResponseEntity<Void> delete(Long id);
 }

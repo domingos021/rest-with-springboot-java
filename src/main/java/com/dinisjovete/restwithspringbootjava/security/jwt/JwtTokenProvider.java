@@ -32,23 +32,47 @@ public class JwtTokenProvider {
 
     private static final String BEARER_PREFIX = "Bearer ";
 
-    private final SecretKey key;
-    private final long validityInMilliseconds;
-    private final UserDetailsService userDetailsService;
+    private final SecretKey key; // chave secreta usada para assinar e verificar o JWT.
+    private final long validityInMilliseconds; // duração de validade do token, em milissegundos.
+    private final UserDetailsService userDetailsService;  // serviço que procura os dados do usuário pelo nome de usuário.
 
     public JwtTokenProvider(
+            /*
+             * O Spring resolve os valores e dependências usados pelo construtor:
+             *
+             * - @Value("${security.jwt.secret}") lê a propriedade security.jwt.secret
+             *   da configuração da aplicação e a coloca em secret.
+             * - @Value("${security.jwt.expire-length}") lê a propriedade
+             *   security.jwt.expire-length e a coloca em validityInMilliseconds.
+             *   Esse valor define por quantos milissegundos o token será válido.
+             * - UserDetailsService é um serviço gerenciado pelo Spring, recebido por
+             *   injeção de dependência. Ele será usado para carregar os dados do usuário.
+             */
             @Value("${security.jwt.secret}") String secret,
             @Value("${security.jwt.expire-length}") long validityInMilliseconds,
             UserDetailsService userDetailsService
     ) {
+        /*
+        * Converte o segredo em bytes(sequence numerica usando UTF-8 e cria uma chave HMAC para o JWT.
+        * Ex: "abc" para  [97, 98, 99]
+        *  Essa chave é usada tanto para assinar o token quanto para verificar depois se a assinatura continua correta.
+         */
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.validityInMilliseconds = validityInMilliseconds;
         this.userDetailsService = userDetailsService;
     }
 
+    // Criar o token de acesso
+
     // Gera o token de acesso: login no "subject", perfis em "roles".
     public TokenDTO createAccessToken(String userName, List<String> roles) {
         Instant now = Instant.now();
+        /*
+         now.plusMillis
+         * Soma ao horário atual (now) o tempo de validade configurado em
+         * validityInMilliseconds, que está em milissegundos.
+         * O resultado é a data e hora em que o token expira.
+         */
         Instant expiration = now.plusMillis(validityInMilliseconds);
 
         String token = Jwts.builder()
@@ -99,9 +123,9 @@ public class JwtTokenProvider {
 
     private Claims parseClaims(String token) {
         return Jwts.parser()
-                .verifyWith(key)
-                .build()
-                .parseSignedClaims(token)
-                .getPayload();
+                .verifyWith(key)          // Configura a chave usada para verificar a assinatura.
+                .build()                  // Cria o parser com essa configuração.
+                .parseSignedClaims(token) // Analisa o JWT assinado e verifica sua assinatura.
+                .getPayload();            // Retorna as claims, como subject e datas de validade.
     }
 }

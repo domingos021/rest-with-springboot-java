@@ -16,7 +16,7 @@ public interface UserMapper_MapStruct {
     // A senha não existe no UserDTO, então não sai.
     UserDTO mapEntityToDto(User user);
 
-    // Cadastro: copia só userName, fullName e password (o hash é aplicado no service).
+    // Cadastro: copia email, cpf, fullName e password (o service normaliza e-mail e CPF e aplica o hash).
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "permissions", ignore = true)
     @Mapping(target = "accountNonExpired", ignore = true)
@@ -26,5 +26,18 @@ public interface UserMapper_MapStruct {
     User mapDtoToEntity(UserInsertDTO dto);
 
     // PUT: o UserUpdateDTO só tem fullName, então o resto da entidade fica intacto.
+    // Os ignore abaixo travam isso de forma explícita: mesmo que um campo novo seja
+    // acrescentado ao UserUpdateDTO no futuro, id, email, cpf, senha, permissões e
+    // status da conta nunca são copiados por aqui (a rota /user/v1/me é aberta a
+    // qualquer usuário logado).
+    @Mapping(target = "id", ignore = true)
+    @Mapping(target = "email", ignore = true)
+    @Mapping(target = "cpf", ignore = true)
+    @Mapping(target = "password", ignore = true)
+    @Mapping(target = "permissions", ignore = true)
+    @Mapping(target = "accountNonExpired", ignore = true)
+    @Mapping(target = "accountNonLocked", ignore = true)
+    @Mapping(target = "credentialsNonExpired", ignore = true)
+    @Mapping(target = "enabled", ignore = true)
     void updateEntityFromDTO(UserUpdateDTO dto, @MappingTarget User entity);
 }

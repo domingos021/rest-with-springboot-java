@@ -40,11 +40,36 @@ public class AuthService {
     public TokenDTO signIn(LoginDTO dto) {
         logger.info("Signing in a User!");
 
+        /*
+         * O (authenticate) e o método da interface  authenticationManager que  valida o e-mail e a senha recebidos.
+         * Para isso, recebe um UsernamePasswordAuthenticationToken com essas credenciais.
+         * Se forem válidas, retorna um objeto Authentication autenticado.
+         * Esse objeto contém o principal, que representa o usuário autenticado.
+         * O resultado da autenticação é guardado na variável authentication.
+         */
         Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(dto.getEmail(), dto.getPassword())
+                new UsernamePasswordAuthenticationToken(
+                        dto.getEmail(),
+                        dto.getPassword()
+                )
         );
 
+        /*
+         * Obtém o principal do Authentication.
+         * Neste projeto, o principal é o UserDetails do usuário autenticado.
+         */
+        /*
+         * O principal é o próprio usuário que está tentando fazer login e foi autenticado.
+         * Neste fluxo, ele é representado pelo UserDetails que o Spring encontra usando
+         * o e-mail informado.
+         *
+         * O UsernamePasswordAuthenticationToken criado com o e-mail e a senha é apenas
+         * a solicitação de autenticação. Depois que o AuthenticationManager valida as
+         * credenciais, authentication.getPrincipal() retorna a representação do usuário
+         * autenticado. No código, esse principal é guardado na variável user.
+         */
         UserDetails user = (UserDetails) authentication.getPrincipal();
+
 
         List<String> roles = user.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)

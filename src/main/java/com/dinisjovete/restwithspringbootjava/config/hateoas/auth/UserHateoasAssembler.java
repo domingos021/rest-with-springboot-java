@@ -19,4 +19,16 @@ public class UserHateoasAssembler {
         dto.add(linkTo(UserController.class).withRel("users")); // coleção: GET /user/v1
         return dto;
     }
+
+    /*
+     * Links para as respostas de /user/v1/me (findMe e updateMe).
+     * O self aponta para /user/v1/me, rota que o próprio usuário pode acessar.
+     * Não inclui o link "users" nem o self por id: essas rotas são restritas a
+     * ADMIN/MANAGER e o usuário comum receberia 403 ao seguir esses links.
+     * O null é só para o methodOn montar a URL; o Principal não faz parte do caminho.
+     */
+    public UserDTO addLinksForMe(UserDTO dto) {
+        dto.add(linkTo(methodOn(UserController.class).findMe(null)).withSelfRel());
+        return dto;
+    }
 }
