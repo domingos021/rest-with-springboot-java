@@ -39,31 +39,53 @@ public class WebSecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         return http
-                .httpBasic(AbstractHttpConfigurer::disable)
-                .formLogin(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable) // Desativa a autenticação HTTP Basic (usuário e senha no cabeçalho).
+                .formLogin(AbstractHttpConfigurer::disable)  // Desativa a página de login padrão do Spring Security.
+
                 // CSRF protege sessões em cookie; com JWT no cabeçalho e sem sessão, não se aplica.
                 .csrf(AbstractHttpConfigurer::disable)
+
+                // Não cria sessão HTTP: cada requisição deve trazer seu próprio JWT para ser autenticada.
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 // Sem credencial válida em rota protegida: 401 (o padrão seria 403).
                 .exceptionHandling(handling ->
                         handling.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+
+                /*
+                 * AUTORIZAÇÕES: define quem pode acessar cada rota.
+                 * Vale a primeira regra que combinar, por isso as
+                 * específicas ficam acima das gerais.
+                 *
+                 * Específica: um endereço exato.
+                 *     Ex.: /user/v1/me      -> apenas essa rota
+                 *
+                 * Geral: usa ** para pegar tudo abaixo do caminho.
+                 *     Ex.: /user/v1/**      -> /user/v1/me, /user/v1/5 etc.
+                 *
+                 * Se a geral vier primeiro, a específica nunca é usada.
+                 */
                 .authorizeHttpRequests(auth -> auth
+                        // ROTAS PÚBLICAS: acessíveis sem login.
                         .requestMatchers("/auth/signin").permitAll()
                         .requestMatchers(HttpMethod.POST, "/user/v1").permitAll() // cadastro
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
 
                         /*
-                         * "MEUS DADOS": rota do próprio usuário logado.
+                         * ROTA ESPECÍFICA: /user/v1/me
+                         * Rota exata; não inclui subrotas (/**).
+                         *
+                         * "Meus dados": rota para acessar os dados do próprio usuário logado.
                          *
                          * Qualquer usuário autenticado (COMMON_USER, MANAGER ou ADMIN) pode usar
-                         * /user/v1/me, sem exigir uma permissão específica. Quem garante que ele
-                         * só mexe nos PRÓPRIOS dados é o service: o usuário é identificado pelo
-                         * token e nenhum id enviado pelo cliente é usado.
+                         * /user/v1/me, sem precisar de uma permissão específica. O service garante
+                         * que o usuário acesse somente os próprios dados: identifica o usuário pelo
+                         * token e não usa um ID enviado pelo cliente.
                          *
-                         * Esta regra precisa ficar ACIMA das regras de /user/v1/** logo abaixo.
-                         * O Spring usa a primeira regra que combina, e, se a de ADMIN viesse
-                         * antes, ela capturaria o /me e um COMMON_USER receberia 403.
+                         * Esta regra deve ficar acima das regras gerais para /user/v1/**, definidas
+                         * logo abaixo. O Spring Security aplica a primeira regra que corresponde
+                         * à requisição. Se a regra que exige ADMIN vier antes, ela poderá capturar
+                         * /me, e um usuário COMMON_USER receberá 403 Forbidden.
                          */
                         .requestMatchers("/user/v1/me").authenticated()
 
@@ -93,14 +115,36 @@ public class WebSecurityConfig {
                          * ADMIN altera usuários pelo /user/v1/{id}; o próprio usuário altera
                          * os seus dados pelo /user/v1/me, liberado acima.
                          */
-                        .requestMatchers(HttpMethod.GET, "/user/v1/**")
-                        .hasAnyAuthority(PermissionType.ADMIN.name(), PermissionType.MANAGER.name())
-                        .requestMatchers("/user/v1/**")
-                        .hasAuthority(PermissionType.ADMIN.name())
 
+                                // 1. Regra para GET em /user/v1/**: ADMIN ou MANAGER podem consultar usuários.
+                                //    Inclui, por exemplo, listagem e busca por ID.
+                                .requestMatchers(HttpMethod.GET, "/user/v1/**")
+                                .hasAnyAuthority(
+                                        PermissionType.ADMIN.name(),
+                                        PermissionType.MANAGER.name()
+                                )
+
+                                // 2. Regra para os demais métodos em /user/v1/**: apenas ADMIN pode acessá-los.
+                                //    Inclui, por exemplo, POST, PUT, PATCH e DELETE.
+                                .requestMatchers("/user/v1/**")
+                                .hasAuthority(PermissionType.ADMIN.name())
+
+                            /*
+                             * NOVAS REGRAS DE PERMISSÃO
+                             * Adicione aqui, da mais específica para a mais geral.
+                             */
+
+                        // Qualquer outra requisição que não correspondeu às regras acima exige autenticação.
+                        // O usuário precisa estar logado, mas esta regra não exige uma autoridade específica.
                         .anyRequest().authenticated()
                 )
-                .addFilterBefore(new JwtTokenFilter(tokenProvider), UsernamePasswordAuthenticationFilter.class)
+                // Adiciona o filtro JWT antes do filtro padrão de autenticação por usuário e senha.
+                // Assim, o JwtTokenFilter pode ler o token Bearer da requisição, validá-lo e,
+                // se for válido, colocar a autenticação do usuário no contexto do Spring Security.
+                .addFilterBefore(
+                        new JwtTokenFilter(tokenProvider),
+                        UsernamePasswordAuthenticationFilter.class
+                )
                 .build();
     }
 }

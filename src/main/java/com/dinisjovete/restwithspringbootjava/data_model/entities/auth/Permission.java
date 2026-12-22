@@ -75,14 +75,26 @@ public class Permission implements GrantedAuthority, Serializable {
         this.id = id;
         this.description = description;
     }
-
     // ------------------------------------------------------------------------
     // GrantedAuthority
     // ------------------------------------------------------------------------
 
-    /**
-     * Texto da autoridade usado pelo Spring Security nas regras de acesso.
-     * Aqui devolvemos a própria descrição da permissão.
+    /*
+     * As permissões do usuário são carregadas do banco junto com os dados dele.
+     * O método getAuthority() retorna a descrição da permissão carregada:
+     * "ADMIN", "MANAGER" ou "COMMON_USER".
+     *
+     * O Spring Security compara esse valor com as regras de
+     * authorizeHttpRequests(...) da class(WebSecurityConfig) para decidir quais rotas o usuário pode acessar.
+     *
+     * Exemplos:
+     * - Se getAuthority() retorna "ADMIN" e a regra exige
+     *   hasAuthority("ADMIN"), o acesso é permitido.
+     *   Neste caso, description contém "ADMIN".
+     *
+     * - Se getAuthority() retorna "COMMON_USER" e a regra exige
+     *   hasAuthority("ADMIN"), o acesso é negado com 403 Forbidden.
+     *   Neste caso, description contém "COMMON_USER".
      */
     @Override
     public String getAuthority() {

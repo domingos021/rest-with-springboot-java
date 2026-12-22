@@ -13,16 +13,77 @@ A API é **stateless**: ela não guarda sessão. Logar só entrega o token, e **
 
 Crie dois usuários com `POST /user/v1` (rota pública). Os dois nascem `COMMON_USER`. E-mail e CPF precisam ser únicos, e o CPF precisa ser válido (ou omitido, pois é opcional).
 
-Exemplo de corpo:
+Exemplo de corpo para testes gerais:
+
+## Usuário ADMIN
+
+**Cadastro**
 
 ```json
 {
-  "Email": "admin@exemplo.com",
-  "Nome_completo": "Usuario Admin Teste",
-  "CPF": "111.444.777-35",
-  "Senha": "Senha@12345"
+  "Email": "domingosjoveteadmin@gmail.com",
+  "Nome_completo": "Domingos Jovete",
+  "CPF": "706.044.081-02",
+  "Senha": "minhaSenha123"
 }
 ```
+
+**Login**
+
+```json
+{
+  "Email": "domingosjoveteadmin@gmail.com",
+  "Senha": "minhaSenha123"
+}
+```
+
+## Usuário comum
+
+**Cadastro**
+
+```json
+{
+  "Email": "domingosjovetecomum@gmail.com",
+  "Nome_completo": "Domingos Jovete Comum",
+  "CPF": "529.982.247-25",
+  "Senha": "minhaSenha123"
+}
+```
+
+**Login**
+
+```json
+{
+  "Email": "domingosjovetecomum@gmail.com",
+  "Senha": "minhaSenha123"
+}
+```
+
+**Observação:** a permissão `ADMIN` ou `COMMON_USER` é atribuída separadamente no sistema; ela não está incluída nesses JSONs.
+
+Apaga todos os usuários e mantém as tabelas e as permissões:
+```sql
+BEGIN;
+DELETE FROM user_permission;
+DELETE FROM users;  -- troque pelo nome da sua tabela
+COMMIT;
+
+---pesquisar 
+SELECT * FROM users;
+SELECT * FROM user_permission;
+```
+
+Verificar as permissões e seus respectivos ids:
+
+```sql
+SELECT id, description
+FROM permission
+ORDER BY id;
+```
+
+- ID 1 — ADMIN
+- ID 2 — MANAGER
+- ID 3 — COMMON_USER
 
 Promova um deles direto no banco, pois não existe rota para isso. Primeiro veja os ids:
 
