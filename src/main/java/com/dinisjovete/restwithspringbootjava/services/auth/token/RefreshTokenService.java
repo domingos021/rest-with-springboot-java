@@ -4,6 +4,8 @@ import com.dinisjovete.restwithspringbootjava.data_model.entities.auth.RefreshTo
 import com.dinisjovete.restwithspringbootjava.data_model.entities.auth.User;
 import com.dinisjovete.restwithspringbootjava.repositories.auth.token.RefreshTokenRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.authentication.AccountStatusUserDetailsChecker;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,6 +53,48 @@ public class RefreshTokenService {
         repository.save(refreshToken);
 
         return token;
+    }
+
+    // Resultado da troca: o dono do token e o novo refresh token (original).
+    public record Rotation(User user, String refreshToken) {
+    }
+
+    /*
+     * Valida o token recebido, revoga-o e cria outro na MESMA família.
+     * noRollbackFor: sem isso, a exceção desfaria a revogação da família.
+     */
+    @Transactional(noRollbackFor = BadCredentialsException.class)
+    public Rotation rotate(String token) {
+        Instant now = Instant.now();
+
+        RefreshToken current = repository.findByTokenHash(hash(token))
+                .orElseThrow(() -> new BadCredentialsException("Refresh token inválido!"));
+
+        // Token já revogado sendo usado de novo: possível roubo, derruba a família.
+        if (current.getRevokedAt() != null) {
+            repository.revokeFamily(current.getFamilyId(), now);
+            throw new BadCredentialsException("Refresh token inválido!");
+        }
+
+        if (!current.getExpiresAt().isAfter(now)) {
+            throw new BadCredentialsException("Refresh token inválido!");
+        }
+
+        // Conta bloqueada ou desabilitada não renova. Também carrega o usuário (LAZY).
+        User user = current.getUser();
+        new AccountStatusUserDetailsChecker().check(user);
+
+        current.setRevokedAt(now); // o Hibernate grava no fim da transação.
+
+        String newToken = generateToken();
+        repository.save(new RefreshToken(
+                user,
+                hash(newToken),
+                current.getFamilyId(),
+                now.plusMillis(validityInMilliseconds)
+        ));
+
+        return new Rotation(user, newToken);
     }
 
     // 32 bytes aleatórios, em Base64 próprio para URL e sem "=" no final.
