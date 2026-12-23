@@ -59,9 +59,9 @@ public class RefreshToken implements Serializable {
     private Long id;
 
     /**
-     * Usuário dono do token. Um usuário pode ter vários tokens.
-     * LAZY: o usuário só é carregado quando for usado, dentro de uma transação.
-     * A relação é unidirecional: User não conhece RefreshToken.
+     * Muitos registros podem estar associados ao mesmo usuário.
+     * A relação é carregada apenas quando acessada (LAZY) e é obrigatória.
+     * A coluna id_user na tabela deste registro referencia o usuário e não aceita valores nulos.
      */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "id_user", nullable = false)
@@ -69,14 +69,17 @@ public class RefreshToken implements Serializable {
 
     /**
      * Hash SHA-256 do token, em hexadecimal (64 caracteres).
-     * A unicidade está no banco (uk_refresh_token_hash).
+     * A unicidade é garantida pelo banco de dados (uk_refresh_token_hash).
+     * Isso impede que o mesmo token seja reutilizado: se já tiver sido usado,
+     * o banco rejeita uma nova tentativa de inserção.
      */
     @Column(name = "token_hash", length = 64, nullable = false)
     private String tokenHash;
 
     /**
-     * Identificador da família: é o mesmo para todos os tokens gerados a partir
-     * de um login. Permite revogar todos se um token antigo for reutilizado.
+     * Identificador que agrupa os tokens de renovação gerados durante a mesma sessão
+     * de login. Quando um token antigo é reutilizado, a aplicação pode identificar
+     * todos os tokens dessa sessão e revogá-los, encerrando a sessão por segurança.
      */
     @Column(name = "family_id", nullable = false)
     private UUID familyId;

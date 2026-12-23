@@ -1,6 +1,8 @@
 package com.dinisjovete.restwithspringbootjava.integration_tests.config.cors;
 
 import com.dinisjovete.restwithspringbootjava.config.cors.CorsConfig;
+import com.dinisjovete.restwithspringbootjava.config.security.WebSecurityConfig;
+import com.dinisjovete.restwithspringbootjava.security.jwt.JwtTokenProvider;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -9,7 +11,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -73,7 +77,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *      Requisição HTTP simulada (com cabeçalho Origin)
  *               |
  *               v
- *          MockMvc ---------> DispatcherServlet
+ *          MockMvc ---------> Spring Security (.cors)
  *                                   |
  *                                   v
  *                         regra de CORS (CorsConfig)   <- UNIDADE TESTADA (real)
@@ -99,16 +103,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  *
  * Sobe só a "fatia web" do Spring e só a sonda como controller. Os controllers
  * reais (Person, Book) NÃO são carregados, então não precisamos mockar nenhum
- * Service. Não há Spring Security no projeto, então não há filtros a desligar.
+ * Service. O Spring Security está ativo, por isso a WebSecurityConfig é importada.
  */
-@Import({CorsConfig.class, CorsConfigTest.CorsProbeController.class})
+@Import({CorsConfig.class, WebSecurityConfig.class, CorsConfigTest.CorsProbeController.class})
 /*
  * @Import
  *
  * Declara explicitamente o que este teste precisa: a CorsConfig REAL (a classe
- * testada) e a sonda. O @WebMvcTest já tende a encontrar ambas pela varredura,
- * mas o @Import deixa a dependência visível e não depende dessa varredura.
+ * testada), a WebSecurityConfig REAL e a sonda. O @WebMvcTest já tende a
+ * encontrar a CorsConfig e a sonda pela varredura, mas o @Import deixa a
+ * dependência visível e não depende dessa varredura.
  */
+// Simula um usuário autenticado: a sonda não é rota pública, e aqui o foco é só o CORS.
+@WithMockUser
 @TestPropertySource(properties =
         "app.cors.allowed-origins=http://localhost:3000,http://localhost:5173")
         /*
@@ -132,6 +139,10 @@ class CorsConfigTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    // Dependência da WebSecurityConfig; nenhum token real é validado neste teste.
+    @MockitoBean
+    private JwtTokenProvider tokenProvider;
 
     // ========================================================================
     // PREFLIGHT (OPTIONS) - origem permitida
@@ -338,11 +349,8 @@ class CorsConfigTest {
  * ============================================================================
  *
  * 1) SPRING SECURITY
- *    O projeto não tem SecurityConfig hoje, então a regra de CORS do Spring MVC
- *    (CorsConfig) é a única em vigor. Se um dia você adicionar Spring Security,
- *    o preflight (OPTIONS, sem credenciais) pode ser barrado ANTES do CORS
- *    atuar, e será preciso habilitar .cors(...) na cadeia de segurança. Nesse
- *    dia, revise este teste: ele precisará importar a SecurityConfig.
+ *    A WebSecurityConfig é importada para o preflight passar pelo .cors(...)
+ *    da cadeia de segurança. Autenticação e permissões não são testadas aqui.
  *
  * 2) CONTRATO DAS ROTAS REAIS
  *    Status, corpo, validação e links HATEOAS ficam em PersonControllerV2Test.

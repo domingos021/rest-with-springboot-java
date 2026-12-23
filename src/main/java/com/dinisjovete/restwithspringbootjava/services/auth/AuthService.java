@@ -2,7 +2,9 @@ package com.dinisjovete.restwithspringbootjava.services.auth;
 
 import com.dinisjovete.restwithspringbootjava.data.dto.auth.login.LoginDTO;
 import com.dinisjovete.restwithspringbootjava.data.dto.auth.login.TokenDTO;
+import com.dinisjovete.restwithspringbootjava.data_model.entities.auth.User;
 import com.dinisjovete.restwithspringbootjava.security.jwt.JwtTokenProvider;
+import com.dinisjovete.restwithspringbootjava.services.auth.token.RefreshTokenService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -21,11 +23,14 @@ public class AuthService {
 
     private final AuthenticationManager authenticationManager;
     private final JwtTokenProvider tokenProvider;
+    private final RefreshTokenService refreshTokenService;
 
     public AuthService(AuthenticationManager authenticationManager,
-                       JwtTokenProvider tokenProvider) {
+                       JwtTokenProvider tokenProvider,
+                       RefreshTokenService refreshTokenService) {
         this.authenticationManager = authenticationManager;
         this.tokenProvider = tokenProvider;
+        this.refreshTokenService = refreshTokenService;
     }
 
     /*
@@ -70,11 +75,42 @@ public class AuthService {
          */
         UserDetails user = (UserDetails) authentication.getPrincipal();
 
+        // Login novo: o refresh token começa uma família nova.
+        return buildResponse(user, refreshTokenService.create((User) user));
+    }
 
+    /*
+     * Renovação: troca o refresh token e emite um novo access token.
+     * Sem @Transactional de propósito: a transação é a do rotate, para que a
+     * revogação da família não seja desfeita pela exceção.
+     */
+    public TokenDTO refresh(String refreshToken) {
+        logger.info("Refreshing a token!");
+
+        RefreshTokenService.Issued issued = refreshTokenService.rotate(refreshToken);
+
+        return buildResponse(issued.user(), issued);
+    }
+
+    /*
+     * Logout: revoga a família do refresh token recebido.
+     * O access token já emitido continua válido até expirar.
+     */
+    public void logout(String refreshToken) {
+        logger.info("Logging out a User!");
+
+        refreshTokenService.revoke(refreshToken);
+    }
+
+    // Monta a resposta com os dois tokens, usando as authorities atuais do usuário.
+    private TokenDTO buildResponse(UserDetails user, RefreshTokenService.Issued issued) {
         List<String> roles = user.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .toList();
 
-        return tokenProvider.createAccessToken(user.getUsername(), roles);
+        TokenDTO response = tokenProvider.createAccessToken(user.getUsername(), roles);
+        response.setRefreshToken(issued.refreshToken());
+        response.setRefreshExpiration(issued.expiresAt());
+        return response;
     }
 }

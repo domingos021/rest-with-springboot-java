@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -45,6 +46,9 @@ public class WebSecurityConfig {
                 // CSRF protege sessões em cookie; com JWT no cabeçalho e sem sessão, não se aplica.
                 .csrf(AbstractHttpConfigurer::disable)
 
+                // Usa a configuração de CORS do projeto e libera o preflight (OPTIONS) antes da autenticação.
+                .cors(Customizer.withDefaults())
+
                 // Não cria sessão HTTP: cada requisição deve trazer seu próprio JWT para ser autenticada.
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -68,6 +72,10 @@ public class WebSecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // ROTAS PÚBLICAS: acessíveis sem login.
                         .requestMatchers("/auth/signin").permitAll()
+                        // Renovação: pública porque o access token pode já ter expirado; quem autoriza é o refresh token.
+                        .requestMatchers(HttpMethod.POST, "/auth/refresh").permitAll()
+                        // Logout: pública pelo mesmo motivo; quem autoriza é o refresh token.
+                        .requestMatchers(HttpMethod.POST, "/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.POST, "/user/v1").permitAll() // cadastro
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
 
@@ -116,23 +124,23 @@ public class WebSecurityConfig {
                          * os seus dados pelo /user/v1/me, liberado acima.
                          */
 
-                                // 1. Regra para GET em /user/v1/**: ADMIN ou MANAGER podem consultar usuários.
-                                //    Inclui, por exemplo, listagem e busca por ID.
-                                .requestMatchers(HttpMethod.GET, "/user/v1/**")
-                                .hasAnyAuthority(
-                                        PermissionType.ADMIN.name(),
-                                        PermissionType.MANAGER.name()
-                                )
+                        // 1. Regra para GET em /user/v1/**: ADMIN ou MANAGER podem consultar usuários.
+                        //    Inclui, por exemplo, listagem e busca por ID.
+                        .requestMatchers(HttpMethod.GET, "/user/v1/**")
+                        .hasAnyAuthority(
+                                PermissionType.ADMIN.name(),
+                                PermissionType.MANAGER.name()
+                        )
 
-                                // 2. Regra para os demais métodos em /user/v1/**: apenas ADMIN pode acessá-los.
-                                //    Inclui, por exemplo, POST, PUT, PATCH e DELETE.
-                                .requestMatchers("/user/v1/**")
-                                .hasAuthority(PermissionType.ADMIN.name())
+                        // 2. Regra para os demais métodos em /user/v1/**: apenas ADMIN pode acessá-los.
+                        //    Inclui, por exemplo, POST, PUT, PATCH e DELETE.
+                        .requestMatchers("/user/v1/**")
+                        .hasAuthority(PermissionType.ADMIN.name())
 
-                            /*
-                             * NOVAS REGRAS DE PERMISSÃO
-                             * Adicione aqui, da mais específica para a mais geral.
-                             */
+                        /*
+                         * NOVAS REGRAS DE PERMISSÃO
+                         * Adicione aqui, da mais específica para a mais geral.
+                         */
 
                         // Qualquer outra requisição que não correspondeu às regras acima exige autenticação.
                         // O usuário precisa estar logado, mas esta regra não exige uma autoridade específica.
