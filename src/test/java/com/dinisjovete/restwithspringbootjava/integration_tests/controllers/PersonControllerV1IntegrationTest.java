@@ -38,6 +38,7 @@ class PersonControllerV1IntegrationTest extends AbstractIntegrationTest {
                 .setPort(port)
                 .setContentType(ContentType.JSON)
                 .setAccept(ContentType.JSON)
+                .addHeader("Authorization", bearerToken())
                 .build();
     }
 

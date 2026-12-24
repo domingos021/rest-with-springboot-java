@@ -35,6 +35,7 @@ class PersonControllerV2IntegrationTest extends AbstractIntegrationTest {
                 .setPort(port)
                 .setContentType(ContentType.JSON)
                 .setAccept(ContentType.JSON)
+                .addHeader("Authorization", bearerToken())   // ← nova
                 .build();
     }
 
